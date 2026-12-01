@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling==1.32.4"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [project]
@@ -8,7 +8,7 @@ version = "1.9.0"
 description = "Offline-first RAG server with graph-enforced security routing"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "fastapi==0.143.3",
+    "fastapi==0.165.0",
     "uvicorn[standard]==0.54.0",
     "pydantic==2.13.5",
     # pydantic-core is intentionally not pinned here: pydantic==2.13.5 hard-pins its
@@ -17,7 +17,7 @@ dependencies = [
     "chromadb==1.5.9",  # CVE-2026-45829 (Critical pre-auth RCE; no upstream patch). Risk accepted ONLY for local/offline air-gapped use via PersistentClient (embedded mode, path from config.yaml). No HttpClient, no trust_remote_code. See SECURITY.md + pip-audit workflow.
     # Already pulled by Chroma/kubernetes/requests-oauthlib; patch every install surface.
     "oauthlib==4.0.1",
-    "sentence-transformers==6.1.0",
+    "sentence-transformers==6.3.0",
     # Public release admits the platform build; CPU selection stays in the install recipe.
     "torch==2.14.1",
     # huggingface_hub and starlette are imported directly by first-party source
@@ -42,16 +42,16 @@ dependencies = [
     # of the ONNX control is inert on macOS and Linux. The pin may sit ABOVE
     # that floor -- it does today -- only a resolve below 1.29.0 is unsafe, so
     # do not "correct" it back down on the assumption pin and floor must match.
-    "onnxruntime==1.31.0",
-    "starlette==1.8.0",
+    "onnxruntime==1.32.0",
+    "starlette==1.10.0",
     "rank-bm25==0.2.2",
     "httpx==0.28.1",
-    "pyyaml==6.0.3",
+    "pyyaml==6.0.4",
     "numpy==1.26.4",
     "nltk==3.10.4",
-    "nemoguardrails==0.24.1",
-    "langgraph==1.2.15",
-    "langchain-core==1.6.12",
+    "nemoguardrails==0.25.0",
+    "langgraph==1.2.24",
+    "langchain-core==1.8.4",
     # langgraph-sdk imports websockets.asyncio at graph import time; keep this direct
     # so legacy/no-deps paths cannot strand the app on websockets 12.x.
     "websockets==15.0.1",
@@ -61,8 +61,8 @@ dependencies = [
 # Compatibility alias. NeMo is installed by every base installation.
 guardrails = []
 postgres = [
-    "psycopg==3.3.6",
-    "psycopg-binary==3.3.6",
+    "psycopg==3.3.9",
+    "psycopg-binary==3.3.9",
 ]
 pgvector = [
     "pgvector==0.5.1",
@@ -74,7 +74,7 @@ numbat-cel = [
     "cel-python==0.5.0",
 ]
 test = [
-    "pytest==9.1.1",
+    "pytest==9.2.0",
     "pytest-cov==7.1.0",
     # pytest>=8.2 requires pygments>=2.7.2; pin a patched release so a full
     # dependency resolve of this extra (e.g. `pip install -e ".[test]"` with no
@@ -86,18 +86,18 @@ test = [
     # no production module imports zoneinfo -- opentweet/runner.py uses
     # datetime.astimezone(), which reads the host's local offset and needs no
     # IANA tzdb. Must match the requirements-test.txt / constraints.txt pin.
-    "tzdata==2026.5",
+    "tzdata==2026.6",
     # sqlite-vec (#1255 Phase C spike): test-only, not wired into
     # retrieval/vector_store.py yet. Must match the requirements-test.txt /
     # constraints.txt pin. See tests/test_sqlite_vec_extension_loading.py.
     "sqlite-vec==0.1.9",
     # Imported by scripts/check_lock_contract.py --wheel. Must match the
     # requirements-test.txt / constraints.txt pin.
-    "packaging==26.3",
+    "packaging==26.4",
 ]
 dev = [
-    "ruff==0.17.1",
-    "mypy==2.4.0",
+    "ruff==0.17.6",
+    "mypy==2.4.1",
     "bandit==1.9.4",
     "pytest-cov==7.1.0",
 ]
