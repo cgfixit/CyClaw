@@ -79,6 +79,13 @@ FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf22
 
 WORKDIR /app
 
+# Drop the base image's own pip first. COPY merges into site-packages and
+# never deletes, so its pip-25.0.1.dist-info would otherwise sit beside the
+# builder's pip 26.2.2 and image scanners would report CVEs for a pip that
+# is no longer installed (#1816).
+RUN rm -rf /usr/local/lib/python3.12/site-packages/pip \
+           /usr/local/lib/python3.12/site-packages/pip-*.dist-info
+
 # Copy site-packages and bins from builder
 COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
@@ -87,11 +94,22 @@ COPY --from=builder /usr/local/bin /usr/local/bin
 COPY . .
 
 # DLA-4845-1: refresh runtime trust too; the builder system bundle is not copied.
+# The other pins are bookworm-security fixes for packages the base ships
+# unpatched (#1816): PAM CVE-2025-6020/CVE-2024-22365, zlib CVE-2026-85091/
+# CVE-2026-27171, zstd CVE-2026-124851. Exact versions, the same as
+# ca-certificates: refresh them on a base-digest bump, never by upgrading all.
+# Only the runtime stage needs them; the builder's system libraries are not copied.
 # Root only; must run before USER cyclaw.
 # Quoted so /bin/sh does not treat ~ as home-dir expansion. Do not apt-get upgrade.
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       'ca-certificates=20250419~deb12u2' \
+      'libpam0g=1.5.2-6+deb12u3' \
+      'libpam-modules=1.5.2-6+deb12u3' \
+      'libpam-modules-bin=1.5.2-6+deb12u3' \
+      'libpam-runtime=1.5.2-6+deb12u3' \
+      'zlib1g=1:1.2.13.dfsg-1+deb12u1' \
+      'libzstd1=1.5.4+dfsg2-5+deb12u1' \
  && rm -rf /var/lib/apt/lists/*
 
 # Non-root user (Veeam-style least privilege)

@@ -24,61 +24,44 @@ CyClaw is an **offline-first, loopback-only** local AI gateway. Items 1–6 are 
 
 These are tracked, deliberate exceptions — re-reviewed at every release.
 Python exceptions are encoded in the relevant pip-audit/OSV/Trivy configuration;
-Debian image exceptions are encoded only in `.trivyignore.yaml` for Trivy.
+Debian image exceptions, when there are any, are encoded only in `.trivyignore.yaml` for Trivy; none is active now.
 
-### Debian 12 container libraries — issues #1629 / #1757, expires 2026-12-01
+### Debian 12 container libraries — exceptions lapsed 2026-12-01 (#1816)
 
-- **Base rechecked 2026-11-06:** the pinned `python:3.12-slim-bookworm` manifest
-  `sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df`
-  (linux/amd64) was re-fetched from Docker Hub and its manifest/layer SHA-256 digests
-  verified without starting Docker. The linux/amd64 child manifest is
-  `sha256:0f086103b026048cc50cb5da25ec435c023c5241a83fc44daea593377abc61c4`.
-  Its dpkg metadata retains every accepted package/version below, while APT
-  moves to 2.6.2 and tzdata to 2026f-0+deb12u1. The native dependency-chain
-  assessment below remains dated 2026-10-23. This base metadata inspection
-  does not replace the application-image build/scan; see the
-  [November 6 security refresh](docs/audits/2026-11-06-dependency-security-refresh.md).
-  These are temporary risk acceptances, not patched packages or proof that
-  every possible use of these libraries is safe.
-
-| Findings | Installed packages | Retaining dependency | Fixed version / decision |
-| --- | --- | --- | --- |
-| CVE-2026-88647, CVE-2026-88648, CVE-2026-67693 | `libgnutls30 3.7.9-2+deb12u7` | `apt` directly depends on GnuTLS | No bookworm or trixie fix; retain the base and time-limit the exception |
-| CVE-2026-107708, CVE-2026-107778 (four packages each) | `libgssapi-krb5-2`, `libk5crypto3`, `libkrb5-3`, `libkrb5support0`, all `1.20.1-2+deb12u5` | `libnsl2` → `libtirpc3` → `libgssapi-krb5-2` → krb5 libraries | No bookworm or trixie fix; retain Python's native dependency chain and time-limit the exception |
-| [CVE-2026-85977](https://security-tracker.debian.org/tracker/CVE-2026-85977) | `libtirpc3 1.3.3+ds-1` | `libnsl2` → `libtirpc3`; Python ships its native `nis` extension | No bookworm or trixie fix; accept the exact package until 2026-12-01 |
-
-- **Upstream status (2026-10-23):** Debian lists all six as unfixed in both releases.
-  For the GnuTLS [hostname](https://security-tracker.debian.org/tracker/CVE-2026-88647),
-  [certificate constraints](https://security-tracker.debian.org/tracker/CVE-2026-88648),
-  and [key usage](https://security-tracker.debian.org/tracker/CVE-2026-67693)
-  reports, Debian also records that upstream does not consider them security
-  issues under its policy. This is disputed classification, not a fix.
-  The krb5 [KDC crash](https://security-tracker.debian.org/tracker/CVE-2026-107708)
-  and [GSS-API acceptor crash](https://security-tracker.debian.org/tracker/CVE-2026-107778)
-  are postponed in bookworm. CyClaw neither runs a Kerberos KDC nor accepts
-  Kerberos/GSS-API credentials.
-- **libtirpc reachability:** CVE-2026-85977 requires a client calling
-  `pmap_getmaps()` against an attacker-controlled RPC/portmapper host. A source
-  review found no CyClaw RPC, portmapper or `nis` caller; the passive network
-  connector does not invoke this API. Low practical reachability is an inference,
-  not proof about every transitive native-library path. Re-open on any RPC/NIS use.
-- **Why retain the packages:** the base contains neither curl nor libldap;
-  removing those would not remove these findings. APT needs GnuTLS, and the
-  Python base ships the `nis` extension alongside libnsl/libtirpc. Purging the
-  libraries without checking native linkage can break the supplied interpreter.
-  Both container healthchecks already use Python/httpx. Moving to trixie does
-  not supply fixes for these advisories. Keep the matching builder/runtime
-  digests, pinned CA bundle, and no-blanket-`apt-get upgrade` contract.
-- **Scope and review:** `.trivyignore.yaml` limits each exception to the exact
-  Debian package name and installed version, with expiry **2026-12-01**, approved for issue #1757. Review earlier on any base,
-  authentication, native-library, or upstream-fix change. Remove an exception
-  when its finding disappears; do not renew it without fresh image evidence.
-  Trivy's `--show-suppressed --format json` exposes ignored findings for review;
-  a green SARIF upload alone proves neither their absence nor remediation.
-- **Tracking:** [#1757](https://github.com/cgfixit/CyClaw/issues/1757), following [#1629](https://github.com/cgfixit/CyClaw/issues/1629). Its GitHub
-  alerts were already dismissed as false positives before this change; that
-  state is not the evidence for this acceptance. Closing the sweep issue after
-  merge records completed triage and an expiring exception, not an upstream fix.
+- **Status:** the six time-limited exceptions (GnuTLS CVE-2026-88647, -88648,
+  -67693; krb5 CVE-2026-107708, -107778; libtirpc3 CVE-2026-85977) **lapsed on
+  2026-12-01 and were not renewed**, per the 2026-11-16 owner decision in
+  [#1816](https://github.com/cgfixit/CyClaw/issues/1816) (D1). There is no active
+  Debian image exception. `.trivyignore.yaml` still lists the six entries until
+  that protected file is edited with the owner's sign-off; Trivy skips an entry
+  past its `expired_at`, so they no longer suppress anything. The findings are
+  open and back under triage in #1816. Nothing here is a risk acceptance.
+- **Evidence:** [2026-12-07 scanner refresh](docs/audits/2026-12-07-scanner-refresh-1816.md):
+  the exact application image built from main, scanned by Trivy v0.72.0 with
+  suppressed records shown, plus the trixie comparison.
+- **Fixed in the image, not accepted:** the runtime stage of the `Dockerfile` installs
+  exact `bookworm-security` versions for packages the pinned base ships
+  unpatched: PAM `1.5.2-6+deb12u3` (CVE-2025-6020, CVE-2024-22365), `zlib1g`
+  `1:1.2.13.dfsg-1+deb12u1` (CVE-2026-85091, CVE-2026-27171) and `libzstd1`
+  `1.5.4+dfsg2-5+deb12u1` (CVE-2026-124851). Refresh these pins with every
+  base-digest bump; never `apt-get upgrade` the whole image.
+- **Reachability notes, kept for #1816 Phase 2 (dated 2026-10-23, not re-verified):**
+  - GnuTLS is retained because `apt` depends on it. Debian records that
+    upstream does not treat the three GnuTLS reports as security issues; that is
+    a disputed classification, not a fix.
+  - krb5 is retained through `libnsl2` → `libtirpc3` → `libgssapi-krb5-2`.
+    CyClaw neither runs a Kerberos KDC nor accepts Kerberos/GSS-API credentials.
+  - CVE-2026-85977 needs a client calling `pmap_getmaps()` against an
+    attacker-controlled RPC/portmapper host. A source review found no CyClaw
+    RPC, portmapper or `nis` caller. Low practical reachability is an inference,
+    not proof about every transitive native path.
+  - Purging these libraries without checking native linkage can break the
+    supplied interpreter. The current `python:3.12-slim-trixie` base does not
+    ship GnuTLS, krb5 or libtirpc at all; whether to move base is #1816 D3.
+- **Review rule:** any new exception needs fresh image evidence, an exact
+  package/version scope, an expiry and an explicit owner decision recorded in
+  #1816. Trivy's `--show-suppressed --format json` exposes ignored findings; a
+  green SARIF upload proves neither their absence nor remediation.
 
 ### chromadb 1.5.9 — CVE-2026-45829 / [PYSEC-2026-311](https://osv.dev/vulnerability/PYSEC-2026-311) (Critical) and siblings CVE-2026-45830 / CVE-2026-45831 / CVE-2026-45833
 
@@ -123,6 +106,7 @@ These are deliberate GitHub Actions exceptions — documented so a dismissed cod
 - **Related standing control:** `pr-review.yml` documents its `pull_request_target` trigger with an inline `zizmor: ignore[dangerous-triggers]` rationale (trusted base; owner-only same-repo; candidate code never executed).
 - **Last reviewed:** 2026-10-23 against `codex-apply-fixes.yml` on main `ae767ed9`: owner/SHA gating, isolated candidate execution and the data-only publish step remain in place. Alert state is not used as evidence of safety.
 - **Review date:** next change to `codex-apply-fixes.yml` gate/candidate/publish jobs, or 2026-12-01, whichever comes first.
+- **Overdue:** the 2026-12-01 date passed without a re-review. Changes since `ae767ed9` are two action pin bumps and a stricter path guard; none touches the gate, candidate or publish structure above. The re-review and next date are the owner's call, tracked in [#1816](https://github.com/cgfixit/CyClaw/issues/1816).
 
 ## Code-scanning dismissals
 
