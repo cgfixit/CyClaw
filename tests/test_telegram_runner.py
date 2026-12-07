@@ -758,6 +758,66 @@ def test_poll_forever_persists_handled_updates_before_a_fatal_exit(tmp_path: Pat
     assert load_offset(offset_path) == 11
 
 
+def _fatal_send(delivered_chunks: int | None) -> TelegramRuntimeError:
+    """A bridge-fatal sendMessage failure, optionally after part of the reply was sent."""
+    details: dict[str, object] = {"method": "sendMessage", "status": 401, "retryable": False, "fatal": True}
+    if delivered_chunks:
+        details["delivered_chunks"] = delivered_chunks
+        details["total_chunks"] = 3
+    return TelegramRuntimeError("Telegram sendMessage failed (HTTP 401)", details=details)
+
+
+def test_poll_once_fatal_after_partial_delivery_acks_the_current_update(tmp_path: Path) -> None:
+    """Part of update 11's reply reached the chat, so a replay would resend it (#1873)."""
+    cfg = _cfg(tmp_path)
+    updates, _ = _two_updates_second_fatal()
+    with (
+        patch("telegram.client.get_updates", return_value=updates),
+        patch("telegram.runner.handle_inbound_text", side_effect=[{"answer": "ok"}, _fatal_send(1)]),
+    ):
+        with pytest.raises(TelegramRuntimeError) as exc:
+            poll_once(cfg, offset=None)
+    assert exc.value.details["acked_offset"] == 12
+    assert exc.value.details["fatal"] is True
+
+
+def test_poll_once_fatal_before_any_delivery_leaves_the_current_update_for_retry(tmp_path: Path) -> None:
+    """Nothing reached the chat, so update 11 stays eligible; update 10 is still acked."""
+    cfg = _cfg(tmp_path)
+    updates, _ = _two_updates_second_fatal()
+    with (
+        patch("telegram.client.get_updates", return_value=updates),
+        patch("telegram.runner.handle_inbound_text", side_effect=[{"answer": "ok"}, _fatal_send(None)]),
+    ):
+        with pytest.raises(TelegramRuntimeError) as exc:
+            poll_once(cfg, offset=None)
+    assert exc.value.details["acked_offset"] == 11
+
+
+def test_poll_forever_restart_after_fatal_partial_send_does_not_replay(tmp_path: Path) -> None:
+    """The restart must not re-run /query or resend the prefix the user already has."""
+    cfg = _cfg(tmp_path)
+    offset_path = tmp_path / "offset.json"
+    save_offset(10, offset_path)
+    update = {"update_id": 10, "message": {"chat": {"id": 42}, "text": "long answer please"}}
+    polls: list[int | None] = []
+
+    def get_updates(_cfg: object, offset: int | None = None, **_kwargs: object) -> list[dict]:
+        polls.append(offset)
+        return [update] if offset is None or offset <= 10 else []
+
+    with (
+        patch("telegram.client.get_updates", side_effect=get_updates),
+        patch("telegram.runner.handle_inbound_text", side_effect=[_fatal_send(1)]) as handle,
+    ):
+        with pytest.raises(TelegramRuntimeError):
+            poll_forever(cfg, max_iterations=1, offset_path=offset_path)
+        assert load_offset(offset_path) == 11
+        poll_forever(cfg, max_iterations=1, offset_path=offset_path)
+    assert polls == [10, 11]
+    assert handle.call_count == 1
+
+
 def test_poll_once_does_not_advance_offset_on_rate_limit_refusal(tmp_path: Path) -> None:
     """A spent inbound budget is temporary, so Telegram must redeliver the update."""
     cfg = _cfg(tmp_path)

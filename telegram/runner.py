@@ -485,14 +485,21 @@ def poll_once(
             details = getattr(exc, "details", None) or {}
             if details.get("fatal") is True:
                 # API key/endpoint failures affect the whole bridge, not one
-                # message. Stop without acknowledging the current update.
-                # The updates before it in this batch were fully handled,
-                # though, and raising would discard next_offset with them:
-                # hand that progress to poll_forever so the restart that
-                # follows does not replay them (a second reply, a second
-                # paid /query, a re-armed /online grant).
-                if next_offset != offset:
-                    exc.details["acked_offset"] = next_offset
+                # message, so stop the bridge. The updates before this one
+                # were fully handled, though, and raising would discard
+                # next_offset with them: hand that progress to poll_forever
+                # so the restart that follows does not replay them (a second
+                # reply, a second paid /query, a re-armed /online grant).
+                # The current update stays unacknowledged, and is retried
+                # after the restart, unless part of its reply already reached
+                # the chat. Then it is acknowledged too, for the same reason a
+                # non-fatal partial send is (#1840): a replay would re-run
+                # /query and resend the delivered prefix (#1873).
+                acked = next_offset
+                if details.get("delivered_chunks") and uid is not None:
+                    acked = uid + 1
+                if acked != offset:
+                    exc.details["acked_offset"] = acked
                 raise
             # Unknown legacy errors remain retryable; clients explicitly mark
             # permanent 4xx responses false. A send that failed after some
@@ -574,7 +581,8 @@ def poll_forever(
     Loads/saves getUpdates offset from ``offset_path`` (default
     ``data/telegram/offset.json``). Only persists when the offset advances
     (respects no-ack-on-TelegramRuntimeError from poll_once). A fatal error
-    in the middle of a batch still persists the updates handled before it.
+    in the middle of a batch still persists the updates handled before it,
+    plus the failing update itself when part of its reply was delivered.
 
     ``max_iterations`` is for tests; production leaves it None.
     """
