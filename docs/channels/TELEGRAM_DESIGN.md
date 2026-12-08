@@ -293,7 +293,7 @@ as T1.
 | Answer field normalization | `telegram/runner.py::_extract_answer` | **Shipped.** Prefers `QueryResponse.answer` / `model_used`; unit test with full response-shaped fixture. |
 | Streaming / typing indicator | `telegram/client.py` | **Deferred (optional).** `sendChatAction` typing while `/query` runs. Do not change graph timeouts. |
 | Concurrent updates | `telegram/runner.py` | **Shipped sequential.** One in-flight `/query` per poll batch; parallelism out of scope until a worker queue exists **outside** gate. |
-| Offset persistence | `telegram/state.py`, `telegram/runner.py` | **Shipped, fail-closed.** Atomic `data/telegram/offset.json`; `poll_forever` loads/saves and respects no-ack-on-`TelegramRuntimeError`. A save failure is audited and retried in-process while polling stays paused, so launchd cannot repeatedly replay an already-answered update. A fatal bridge error (`details.fatal`) raised partway through a batch still persists the offset of the updates handled before it (`acked_offset`), so the restart retries only the update that failed. A process crash during that retry can still resume from the old durable offset under Telegram's at-least-once delivery model. |
+| Offset persistence | `telegram/state.py`, `telegram/runner.py` | **Shipped, fail-closed.** Atomic `data/telegram/offset.json`; `poll_forever` loads/saves and respects no-ack-on-`TelegramRuntimeError`. A save failure is audited and retried in-process while polling stays paused, so launchd cannot repeatedly replay an already-answered update. A fatal bridge error (`details.fatal`) raised partway through a batch still persists the offset of the updates handled before it (`acked_offset`), so the restart retries only the update that failed. If part of that update's reply had already reached the chat (`details.delivered_chunks`), its offset is persisted too and the restart does not retry it (#1873). A process crash during that retry can still resume from the old durable offset under Telegram's at-least-once delivery model. |
 | Command namespace | `telegram/runner.py` | **Shipped.** `/help`, `/status` (loopback `/health` only), `/id`, and T3 `/online`; `/save` only explains the T4 confirmation form when sent without an attachment. |
 | Injection double-check | optional | `/query` already runs the sanitizer. Do not reimplement. |
 | launchd generator | `python -m telegram.cli poll-plist` | **Shipped.** Generates the KeepAlive + ThrottleInterval plist from real resolved paths, token injected via the Keychain wrapper (optionally chains a second wrapper layer for `CYCLAW_API_KEY` via `--api-key-service`). The static `macos/LaunchAgents/com.cgfixit.cyclaw.telegram-poll.plist` template remains as a hand-editable reference/fallback. |
@@ -354,7 +354,9 @@ leaves the Telegram update unacknowledged so deletion can be retried.
 retryable `/query` or reply failure leaves an update eligible for redelivery,
 unless the reply failed after some of its chunks were already delivered: that
 update is acknowledged (`details.delivered_chunks`), because a replay would
-re-run the query and resend the delivered prefix. A host restart after an offset-save failure replays from the last durable
+re-run the query and resend the delivered prefix. That holds for a bridge-fatal
+send failure too (an HTTP 401 on a later chunk): the bridge stops, but the
+update's offset is persisted first, so the restart does not replay it. A host restart after an offset-save failure replays from the last durable
 offset. T2 may therefore repeat a query. A successfully deleted T3 claim stays
 consumed and a replay cannot repeat the online escalation.
 
@@ -534,6 +536,7 @@ Wire each job’s `on_failure_notify: true` to `python -m telegram.cli send` onc
 | 2026-08-09 | Closed the T2 offset-save and T3 session-delete blockers with fail-closed retry handling, a typed T3 error, audit events, and restart/retry regressions. Live Bot API validation remains pending. |
 | 2026-11-10 | `poll_once` now reports, and `poll_forever` persists, the offset of updates handled before a fatal mid-batch error; previously that progress was dropped and the updates replayed after the restart. |
 | 2026-11-14 | A reply that fails after some chunks were delivered acknowledges its update instead of replaying `/query` and resending them; `chunk_text` no longer emits a whitespace-only final chunk (a permanent Bot API 400); a boolean `update_id` no longer moves the offset. |
+| 2026-12-07 | A bridge-fatal send failure (such as HTTP 401) after part of a reply was delivered now persists that update's offset before the bridge stops, so the restart neither re-runs `/query` nor resends the delivered prefix (#1873). A fatal failure before any chunk was delivered still leaves the update for retry. |
 
 ---
 
