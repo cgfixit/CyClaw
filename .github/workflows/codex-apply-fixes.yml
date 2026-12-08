@@ -484,8 +484,10 @@ jobs:
           # read-only GITHUB_TOKEN. The branch is a way out, so refuse any added
           # line shaped like an OpenAI or GitHub credential (#1816 residual).
           # One grep over a file: grep -q in a pipe under pipefail can SIGPIPE
-          # the writer and turn a match into a pass.
-          git_safe diff --cached --no-ext-diff --no-textconv -U0 > "$RUNNER_TEMP/staged.diff"
+          # the writer and turn a match into a pass. --text keeps binary files
+          # in the scan; without it a file with a NUL byte shows only
+          # "Binary files ... differ" and hides a verbatim credential.
+          git_safe diff --cached --no-ext-diff --no-textconv --text -U0 > "$RUNNER_TEMP/staged.diff"
           if grep -E -q '^\+.*(sk-(proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})' "$RUNNER_TEMP/staged.diff"; then
             echo 'Refusing a patch that adds a credential-shaped string.' >&2
             exit 1
