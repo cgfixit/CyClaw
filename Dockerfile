@@ -1,20 +1,27 @@
 # CyClaw Dockerfile - Production-grade, zero-trust, reproducible
-# Python 3.12 + pip, installed from the generated Linux hash lock.
+# Python 3.12, installed with pip from the generated Linux hash lock; the
+# runtime image ships without pip (#1816).
 # Seccomp/AppArmor ready. Non-root.
 # Aligns with v1.9.0 pyproject + constraints; CI uses the same runtime locks.
 
-# Pinned to the multi-arch manifest-list digest of the 3.12-slim-bookworm tag
-# (fetched from Docker Hub 2026-11-06): a bare tag is mutable, so a re-tagged/
-# compromised base image would silently enter every build. The tag is kept
-# alongside the digest for human readability; re-pin on any base-image bump.
-FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df AS builder
+# Pinned to the multi-arch OCI index digest of the 3.12-slim-trixie tag
+# (Python 3.12.16 on debian:trixie-slim, image built 2026-11-24, pinned
+# 2026-12-07): a bare tag is mutable, so a re-tagged/compromised base image
+# would silently enter every build. The tag is kept alongside the digest for
+# human readability; re-pin on any base-image bump, and move the exact apt
+# pins below with it. Trixie replaced bookworm (Debian LTS) under #1816 D3:
+# the trixie base ships no GnuTLS, krb5 or libtirpc, and carries no CRITICAL
+# image findings (docs/audits/2026-12-07-scanner-refresh-1816.md).
+FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS builder
 
 WORKDIR /app
 
-# DLA-4845-1: remove the compromised emSign root before dependency downloads.
+# DLA-4845-1 (emSign ECC Root CA - G3): trixie's 20250419+deb13u1 trust
+# bundle is byte-identical to the fixed bookworm 20250419~deb12u2 one, and the
+# pin keeps a stale bundle from ever reaching dependency downloads.
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      'ca-certificates=20250419~deb12u2' \
+      'ca-certificates=20250419+deb13u1' \
  && rm -rf /var/lib/apt/lists/*
 
 # Dependency files first for layer caching
@@ -72,19 +79,28 @@ RUN pip install --no-cache-dir --upgrade "pip==26.2.2" \
     pip install --no-cache-dir --require-hashes --no-deps -r locks/requirements-torch-lock-linux.txt --index-url https://download.pytorch.org/whl/cpu && \
     pip install --no-cache-dir --require-hashes -r locks/requirements-lock-linux.txt
 
+# Check the resolved set here, while pip exists, then remove pip: the runtime
+# copies this exact site-packages and has no use for an installer. pip also
+# vendors its own msgpack, urllib3 and setuptools, which image scanners report
+# separately from the locked packages (#1816).
+RUN --network=none python -m pip check && \
+    python -m pip uninstall --yes pip
+
 # Runtime stage
 # Same digest as the builder stage above (both MUST match — they are meant to
 # be the identical image); see the builder FROM line for the pin rationale.
-FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
+FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 WORKDIR /app
 
-# Drop the base image's own pip first. COPY merges into site-packages and
-# never deletes, so its pip-25.0.1.dist-info would otherwise sit beside the
-# builder's pip 26.2.2 and image scanners would report CVEs for a pip that
-# is no longer installed (#1816).
+# Drop the base image's own pip, its scripts and ensurepip's bundled pip wheel
+# first. COPY merges into these directories and never deletes, so without this
+# the base pip would survive beside the builder's pip-free site-packages, and
+# `python -m ensurepip` could reinstall an old pip (#1816).
 RUN rm -rf /usr/local/lib/python3.12/site-packages/pip \
-           /usr/local/lib/python3.12/site-packages/pip-*.dist-info
+           /usr/local/lib/python3.12/site-packages/pip-*.dist-info \
+           /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.* \
+           /usr/local/lib/python3.12/ensurepip/_bundled/pip-*.whl
 
 # Copy site-packages and bins from builder
 COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
@@ -94,22 +110,22 @@ COPY --from=builder /usr/local/bin /usr/local/bin
 COPY . .
 
 # DLA-4845-1: refresh runtime trust too; the builder system bundle is not copied.
-# The other pins are bookworm-security fixes for packages the base ships
-# unpatched (#1816): PAM CVE-2025-6020/CVE-2024-22365, zlib CVE-2026-85091/
-# CVE-2026-27171, zstd CVE-2026-124851. Exact versions, the same as
+# The other pins are trixie-security updates the pinned base does not carry yet
+# (#1816): OpenSSL 3.5.10 (libssl3t64, openssl, openssl-provider-legacy),
+# zstd and shadow (login.defs, passwd). Exact versions, the same as
 # ca-certificates: refresh them on a base-digest bump, never by upgrading all.
 # Only the runtime stage needs them; the builder's system libraries are not copied.
 # Root only; must run before USER cyclaw.
 # Quoted so /bin/sh does not treat ~ as home-dir expansion. Do not apt-get upgrade.
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      'ca-certificates=20250419~deb12u2' \
-      'libpam0g=1.5.2-6+deb12u3' \
-      'libpam-modules=1.5.2-6+deb12u3' \
-      'libpam-modules-bin=1.5.2-6+deb12u3' \
-      'libpam-runtime=1.5.2-6+deb12u3' \
-      'zlib1g=1:1.2.13.dfsg-1+deb12u1' \
-      'libzstd1=1.5.4+dfsg2-5+deb12u1' \
+      'ca-certificates=20250419+deb13u1' \
+      'libssl3t64=3.5.10-1~deb13u1' \
+      'openssl=3.5.10-1~deb13u1' \
+      'openssl-provider-legacy=3.5.10-1~deb13u1' \
+      'libzstd1=1.5.7+dfsg-1+deb13u1' \
+      'login.defs=1:4.17.4-2+deb13u1' \
+      'passwd=1:4.17.4-2+deb13u1' \
  && rm -rf /var/lib/apt/lists/*
 
 # Non-root user (Veeam-style least privilege)
@@ -171,7 +187,10 @@ ENV GH_NO_UPDATE_NOTIFIER=1 \
     POWERSHELL_UPDATECHECK=Off \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
-RUN --network=none python -m pip check && python -m guardrails.verify_install
+# pip check ran in the builder against this same site-packages. Fail the build
+# if an installer ever reappears in the runtime image (#1816).
+RUN --network=none python -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('pip') is not None)" && \
+    python -m guardrails.verify_install
 
 EXPOSE 8787
 

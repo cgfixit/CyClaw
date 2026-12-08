@@ -26,42 +26,52 @@ These are tracked, deliberate exceptions — re-reviewed at every release.
 Python exceptions are encoded in the relevant pip-audit/OSV/Trivy configuration;
 Debian image exceptions, when there are any, are encoded only in `.trivyignore.yaml` for Trivy; none is active now.
 
-### Debian 12 container libraries — exceptions lapsed 2026-12-01 (#1816)
+### Debian container base — trixie, bookworm exceptions retired (#1816)
 
-- **Status:** the six time-limited exceptions (GnuTLS CVE-2026-88647, -88648,
-  -67693; krb5 CVE-2026-107708, -107778; libtirpc3 CVE-2026-85977) **lapsed on
+- **Status:** the image runs on `python:3.12-slim-trixie` (Debian 13), pinned by
+  digest, since the #1816 D3 decision on 2026-12-07. There is no active Debian
+  image exception and nothing here is a risk acceptance.
+- **The retired bookworm exceptions.** Six time-limited exceptions **lapsed on
   2026-12-01 and were not renewed**, per the 2026-11-16 owner decision in
-  [#1816](https://github.com/cgfixit/CyClaw/issues/1816) (D1). There is no active
-  Debian image exception. `.trivyignore.yaml` still lists the six entries until
-  that protected file is edited with the owner's sign-off; Trivy skips an entry
-  past its `expired_at`, so they no longer suppress anything. The findings are
-  open and back under triage in #1816. Nothing here is a risk acceptance.
-- **Evidence:** [2026-12-07 scanner refresh](docs/audits/2026-12-07-scanner-refresh-1816.md):
-  the exact application image built from main, scanned by Trivy v0.72.0 with
-  suppressed records shown, plus the trixie comparison.
-- **Fixed in the image, not accepted:** the runtime stage of the `Dockerfile` installs
-  exact `bookworm-security` versions for packages the pinned base ships
-  unpatched: PAM `1.5.2-6+deb12u3` (CVE-2025-6020, CVE-2024-22365), `zlib1g`
-  `1:1.2.13.dfsg-1+deb12u1` (CVE-2026-85091, CVE-2026-27171) and `libzstd1`
-  `1.5.4+dfsg2-5+deb12u1` (CVE-2026-124851). Refresh these pins with every
-  base-digest bump; never `apt-get upgrade` the whole image.
-- **Reachability notes, kept for #1816 Phase 2 (dated 2026-10-23, not re-verified):**
-  - GnuTLS is retained because `apt` depends on it. Debian records that
-    upstream does not treat the three GnuTLS reports as security issues; that is
-    a disputed classification, not a fix.
-  - krb5 is retained through `libnsl2` → `libtirpc3` → `libgssapi-krb5-2`.
-    CyClaw neither runs a Kerberos KDC nor accepts Kerberos/GSS-API credentials.
-  - CVE-2026-85977 needs a client calling `pmap_getmaps()` against an
-    attacker-controlled RPC/portmapper host. A source review found no CyClaw
-    RPC, portmapper or `nis` caller. Low practical reachability is an inference,
-    not proof about every transitive native path.
-  - Purging these libraries without checking native linkage can break the
-    supplied interpreter. The current `python:3.12-slim-trixie` base does not
-    ship GnuTLS, krb5 or libtirpc at all; whether to move base is #1816 D3.
-- **Review rule:** any new exception needs fresh image evidence, an exact
-  package/version scope, an expiry and an explicit owner decision recorded in
-  #1816. Trivy's `--show-suppressed --format json` exposes ignored findings; a
-  green SARIF upload proves neither their absence nor remediation.
+  [#1816](https://github.com/cgfixit/CyClaw/issues/1816) (D1). They covered:
+  - GnuTLS CVE-2026-88647, -88648 and -67693;
+  - krb5 CVE-2026-107708 and -107778;
+  - libtirpc3 CVE-2026-85977.
+
+  The trixie base ships none of GnuTLS, krb5 or libtirpc, so all six findings
+  are gone from the image rather than accepted. Their `.trivyignore.yaml` entries
+  were deleted with the owner's sign-off.
+- **Evidence:** [2026-12-07 scanner refresh](docs/audits/2026-12-07-scanner-refresh-1816.md).
+  It records:
+  - the exact application image, built and scanned by Trivy v0.72.0 with
+    suppressed records shown;
+  - before and after counts for bookworm and trixie;
+  - a live boot smoke of the final image.
+- **Fixed in the image, not accepted:** the runtime stage of the `Dockerfile`
+  installs exact `trixie-security` versions of packages that the pinned base
+  ships unpatched:
+  - `libssl3t64`, `openssl` and `openssl-provider-legacy` `3.5.10-1~deb13u1`;
+  - `libzstd1` `1.5.7+dfsg-1+deb13u1`;
+  - `login.defs` and `passwd` `1:4.17.4-2+deb13u1`.
+
+  `ca-certificates` is pinned at `20250419+deb13u1` in both stages. Refresh
+  these pins with every base-digest bump; never `apt-get upgrade` the whole
+  image.
+- **No installer in the runtime image.** pip runs only in the builder stage,
+  which runs `pip check` and then uninstalls pip. The runtime stage deletes the
+  base image's own pip, its scripts and ensurepip's bundled pip wheel, and fails
+  its own build if `pip` is importable. This retires the findings for pip's
+  vendored `msgpack`, `urllib3` and `setuptools` copies, and the stale
+  `pip-25.0.1.dist-info` ghost. CI asserts the same on the built image.
+- **Review rule:** any new exception needs:
+  - fresh image evidence;
+  - an exact package/version scope;
+  - an expiry;
+  - an explicit owner decision recorded in #1816.
+
+  Trivy's `--show-suppressed --format json` exposes ignored findings. A green
+  SARIF upload proves neither that findings are absent nor that they are
+  remediated.
 
 ### chromadb 1.5.9 — CVE-2026-45829 / [PYSEC-2026-311](https://osv.dev/vulnerability/PYSEC-2026-311) (Critical) and siblings CVE-2026-45830 / CVE-2026-45831 / CVE-2026-45833
 
@@ -104,9 +114,14 @@ These are deliberate GitHub Actions exceptions — documented so a dismissed cod
   - Publication runs on a **separate** job/runner and consumes only a data patch — never candidate `.git` state, hooks, or local action definitions (see workflow header).
 - **Residual:** A future workflow edit that re-introduces credentialed checkout of untrusted code, drops the owner/same-repo gate, or executes PR-supplied actions/scripts under a write token voids this acceptance. Re-open alert 1726 (or a successor) rather than dismissing again without updating this section.
 - **Related standing control:** `pr-review.yml` documents its `pull_request_target` trigger with an inline `zizmor: ignore[dangerous-triggers]` rationale (trusted base; owner-only same-repo; candidate code never executed).
-- **Last reviewed:** 2026-10-23 against `codex-apply-fixes.yml` on main `ae767ed9`: owner/SHA gating, isolated candidate execution and the data-only publish step remain in place. Alert state is not used as evidence of safety.
-- **Review date:** next change to `codex-apply-fixes.yml` gate/candidate/publish jobs, or 2026-12-01, whichever comes first.
-- **Overdue:** the 2026-12-01 date passed without a re-review. Changes since `ae767ed9` are two action pin bumps and a stricter path guard; none touches the gate, candidate or publish structure above. The re-review and next date are the owner's call, tracked in [#1816](https://github.com/cgfixit/CyClaw/issues/1816).
+- **Last reviewed:** 2026-12-08 against `codex-apply-fixes.yml` on main `b22c8fb6` (#1816 item 4). Changes since the `ae767ed9` review: action pin bumps (setup-python v7.1.0, codex-action v1.14) and a stricter publish path guard (`--no-renames`, case-folded paths, instruction directories and file names denied). Re-checked in the file, not inferred from alert state:
+  - the `gate` job requires the owner as comment author, `actor` and `triggering_actor`; a same-repo, owner-authored, open PR that is not the default branch; and an approval bound to the full 40-character head SHA;
+  - `candidate` holds only `contents: read`, checks out with `persist-credentials: false`, and reads its prompt from a default-branch sparse checkout moved to `$RUNNER_TEMP`; request context reaches scripts through `env`, never `${{ }}` interpolation;
+  - `publish` re-verifies the PR identity and head and applies a size-capped data patch to a fresh checkout. Git runs with empty hooks, no fsmonitor, external diff, textconv or global/system config. The path and mode guard runs before the commit, the token exists only in the push step, and the push uses an exact `--force-with-lease`.
+- **Residual noted in this review (not a regression):**
+  - The parent-comment allowlist matches on login only and ignores `user.type`. It includes the bare `gitleaks` login, which is an ordinary user name, not a `[bot]` app identity. The owner still has to approve the exact SHA, so this is a prompt-steering path into Codex, not a write path. The publish deny-list still bounds where a patch can land.
+  - `secrets.CODEX` is present in the `candidate` job beside the checked-out tree. The tree is owner-authored and same-repo, but it can include agent-written commits.
+- **Review date:** next change to the `codex-apply-fixes.yml` gate/candidate/publish jobs, or 2027-03-01, whichever comes first.
 
 ## Code-scanning dismissals
 

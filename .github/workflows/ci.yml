@@ -156,29 +156,33 @@ jobs:
       - name: Verify the final runtime image without network access
         if: steps.changes.outputs.docker_changed == 'true'
         run: |
-          docker run --rm --network none cyclaw:ci python -m pip check
+          # pip check runs in the Dockerfile builder; the runtime image ships no pip (#1816).
           docker run --rm --network none cyclaw:ci python -m guardrails.verify_install
           docker image inspect cyclaw:ci --format '{{.Id}}'
           docker run --rm -i --network none cyclaw:ci python - <<'PY'
+          import glob
           import hashlib
+          import importlib.util
+          import shutil
           import ssl
           import subprocess
           from pathlib import Path
           import certifi
-          import pip
-          from pip._vendor import certifi as pip_certifi
           # GHSA-6q48-6c7w-9gw2 / DLA-4845-1: emSign ECC Root CA - G3.
           removed = '86a1ecba089c4a8d3bbe2734c612ba341d813e043cf9e8a862cd5c57a36bbe6b'  # DevSkim: ignore DS173237 - public compromised CA fingerprint, not a secret
           debian = subprocess.check_output(['dpkg-query', '-W', '-f=${Version}', 'ca-certificates'], text=True)
-          assert debian == '20250419~deb12u2', debian
-          assert pip.__version__ == '26.2.2', pip.__version__
-          assert certifi.__version__ == pip_certifi.__version__ == '2026.10.19'
-          for name, bundle in [('application', certifi.where()), ('pip', pip_certifi.where()),
+          assert debian == '20250419+deb13u1', debian
+          # No installer in the runtime image: no pip module, script or ensurepip wheel (#1816).
+          assert importlib.util.find_spec('pip') is None
+          assert shutil.which('pip') is None and shutil.which('pip3') is None
+          assert not glob.glob('/usr/local/lib/python3.12/ensurepip/_bundled/pip-*.whl')
+          assert certifi.__version__ == '2026.10.19'
+          for name, bundle in [('application', certifi.where()),
                                ('system', '/etc/ssl/certs/ca-certificates.crt')]:
               roots = ssl.create_default_context(cafile=bundle).get_ca_certs(binary_form=True)
               assert roots and removed not in {hashlib.sha256(root).hexdigest() for root in roots}, name
               print(name, bundle, 'sha256', hashlib.sha256(Path(bundle).read_bytes()).hexdigest(), 'roots', len(roots))
-          print('CA trust verified:', debian, 'pip', pip.__version__, 'certifi', certifi.__version__)
+          print('CA trust verified:', debian, 'no pip', 'certifi', certifi.__version__)
           PY
 
   # Fast, no-heavy-deps gates that run alongside the expensive matrix below.

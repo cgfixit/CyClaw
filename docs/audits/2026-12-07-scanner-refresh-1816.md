@@ -1,9 +1,35 @@
-# 2026-12-07 scanner refresh for #1816: exact image, lapsed exceptions, trixie spike
+# 2026-12-07 scanner refresh for #1816: exact image, lapsed exceptions, move to trixie
 
 Phase 0 and Phase 1 evidence for
 [#1816](https://github.com/cgfixit/CyClaw/issues/1816), gathered against
-`main@b22c8fb` on 2026-12-07 (ET). This is a dated record, not a live
-inventory. `SECURITY.md` owns the current exception register.
+`main@b22c8fb` on 2026-12-07 (ET), plus the owner decisions executed on
+2026-12-08 (UTC). This is a dated record, not a live inventory. `SECURITY.md`
+owns the current exception register.
+
+## Outcome
+
+The owner chose, on 2026-12-07, the options that favour security and
+function:
+- **D3:** move the base to trixie.
+- **Installer:** remove pip from the runtime image after `pip check`.
+- **Ignorefile:** delete the six lapsed `.trivyignore.yaml` entries.
+- **Workflow:** re-review `codex-apply-fixes.yml` and set a new date.
+
+All four are in the PR that carries this record.
+
+| Application image | Open records | Unique CVEs | CRITICAL / HIGH | Records with a fixed version |
+|---|---|---|---|---|
+| main as built (bookworm) | 428 | 221 | 2 / 89 | 55 |
+| **final (trixie, pinned, no pip)** | **225** | **123** | **0 / 47** | **30, all `filelock` (#1878)** |
+
+In the final image:
+- none of the six lapsed IDs is present, and no record comes from pip or its
+  vendored packages;
+- the 4 chromadb suppressions are unchanged, and the image has no other
+  suppression.
+- the live smoke matched the bookworm image (see "Live smoke");
+- CI's runtime-image verify step, run verbatim against this image, passed. It
+  checks the trust bundle, the absence of pip, and certifi.
 
 ## Scope, artifact and method
 
@@ -51,9 +77,11 @@ not proven-reachable vulnerabilities.
 | Image | Open records | Unique CVEs | CRITICAL / HIGH | Records with a fixed version | Suppressed |
 |---|---|---|---|---|---|
 | main as built | 428 | 221 | 2 / 89 | 55 | 4 (chromadb) |
-| this PR as built | 411 | 210 | 2 / 83 | 38 | 4 (chromadb) |
+| bookworm with security pins (first revision of this PR) | 411 | 210 | 2 / 83 | 38 | 4 (chromadb) |
+| final: trixie, security pins, no pip | 225 | 123 | 0 / 47 | 30 | 4 (chromadb) |
 
-**This PR cleared 17 records and added 0.**
+The bookworm revision cleared 17 records and added 0. The table below is that
+revision's ledger; the trixie move superseded its pins.
 
 | Fixed by this PR | Was | Now | CVEs cleared |
 |---|---|---|---|
@@ -87,13 +115,16 @@ This settles where `msgpack 1.1.2` comes from. Earlier drift reports called it
 and it is reachable only when pip itself runs. The image runs pip once, at
 build time, for the network-free `pip check`.
 
-The open choice for the vendored set:
-- (a) remove pip from the runtime stage after `pip check`. That clears all
-  three groups, but operators lose in-container pip in a `read_only` container
-  that cannot install anyway.
-- (b) wait for a pip release that vendors fixed versions.
-- (c) dismiss the vendored set with reasons under the #1816 D4 recording
-  policy.
+The options for the vendored set were:
+- (a) remove pip from the runtime stage after `pip check`;
+- (b) wait for a pip release that vendors fixed versions;
+- (c) dismiss the vendored set with reasons.
+
+**Decided: (a).** The builder runs `pip check` and then uninstalls pip. The
+runtime stage deletes the base image's pip, its scripts and ensurepip's
+bundled `pip-25.0.1` wheel before the site-packages copy, and its last build
+step fails if `pip` is importable. Operators lose in-container pip, which a
+`read_only` container could not use to install anything anyway.
 
 ## The groups named in the issue, as of this scan
 
@@ -108,7 +139,7 @@ The open choice for the vendored set:
 | krb5 | 23 CVEs, 14 HIGH | no fix (deferred); six of these were the lapsed exceptions |
 | Bandit 2170–2172 | not re-run here | #1841 F2–F4 owns the false-positive suppressions |
 
-## D3 spike: trixie base, built and scanned, not merged
+## D3: trixie base, spike then adoption
 
 The scratch build used `python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`
 (built 2026-11-24, Debian 13.8, Python 3.12.16). It took the same `Dockerfile`
@@ -133,19 +164,30 @@ still a base change, with its own blast radius:
 - the hashed locks, which resolved unchanged here;
 - 48 trixie-security fixes it would also need pinned.
 
-Moving base stays the owner's D3 decision.
+The owner chose trixie. The final image pins those fixes exactly, in the
+runtime `apt-get install`:
+- `libssl3t64`, `openssl` and `openssl-provider-legacy` `3.5.10-1~deb13u1`;
+- `libzstd1` `1.5.7+dfsg-1+deb13u1`;
+- `login.defs` and `passwd` `1:4.17.4-2+deb13u1`;
+- `ca-certificates` `20250419+deb13u1`.
+
+APT reported `6 upgraded, 0 newly installed`. The trixie `ca-certificates`
+bundle is byte-identical to the bookworm `deb12u2` one: 148 roots, without
+emSign ECC Root CA – G3. After the pins, the only fixable records left in the
+image are `filelock`'s.
 
 | Full application image | patched bookworm (this PR) | trixie spike |
 |---|---|---|
 | Open records / unique CVEs | 411 / 210 | 275 / 146 |
 | CRITICAL / HIGH records | 2 / 83 | 0 / 59 |
-| Records with a fixed version | 38 | 80 (its own security fixes are not pinned yet) |
+| Records with a fixed version | 38 | 80 before its security pins; 30 (all `filelock`) in the final image |
 | zlib / SQLite / OpenSSL loaded by Python | 1.2.13 / 3.40.1 / 3.0.22 | 1.3.1 / 3.46.1 / 3.5.9 |
 
 ## Live smoke on both images
 
 Each image ran `uvicorn gate:app` on a loopback port, with `GROK_API_KEY=dummy`
-and no Ollama. Results were identical on both:
+and no Ollama. Results were identical on the bookworm image, the trixie spike and
+the final trixie image:
 
 - **Boot:** `/health` answered 200 with `status: degraded`, which is normal
   without Ollama.
@@ -155,8 +197,10 @@ and no Ollama. Results were identical on both:
   `onnxruntime`, `sentence_transformers`, `nemoguardrails` and `langgraph`
   imported.
 - **zlib:** zlib and gzip round-trips passed.
-- **Build checks:** `pip check` was clean, and the build-time
-  `guardrails.verify_install` step passed.
+- **Build checks:** `pip check` was clean (in the builder for the final image),
+  and the build-time `guardrails.verify_install` step passed. In the final image
+  `python -m ensurepip` fails because its wheel is gone, and no `pip` script
+  exists.
 
 **Not exercised: a real-index `/query`.** The index build downloads
 `all-MiniLM-L6-v2`. This session's egress proxy refused Hugging Face's Xet
@@ -172,6 +216,9 @@ and container jobs cover that path.
 - Python's `_sqlite3` and `_ssl` modules load the system `libsqlite3` and
   `libssl3`. SQLite and OpenSSL findings are therefore in-process, and their
   inputs must be traced in Phase 2.
+- On trixie, `libssl3` links the system `libzstd1`, so the zstd pin also
+  covers code loaded into the CyClaw process. Final image versions: zlib 1.3.1,
+  SQLite 3.46.1, OpenSSL 3.5.10.
 
 ## What was not done
 
@@ -179,6 +226,6 @@ and container jobs cover that path.
   groups.
 - Alert-ID mapping and GitHub alert state (the API returned 403).
 - An arm64 image scan.
-- Any `.trivyignore.yaml` edit. It is a protected path, and the six lapsed
-  entries are inert.
-- Any dismissal, exception or risk acceptance.
+- Any dismissal, exception or risk acceptance. The `.trivyignore.yaml` edit
+  only deletes the six lapsed entries, with the owner's sign-off; it adds
+  nothing.

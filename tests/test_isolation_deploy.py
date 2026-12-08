@@ -136,7 +136,7 @@ def test_dockerfile_refreshes_ca_certificates_before_nonroot_user() -> None:
     """Both stages must remove the compromised root before using TLS or dropping root."""
     dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
     _, builder, runtime = re.split(r"(?m)^FROM ", dockerfile)
-    pin = "'ca-certificates=20250419~deb12u2'"
+    pin = "'ca-certificates=20250419+deb13u1'"
     assert builder.index(pin) < builder.index("\nRUN pip install ")
     assert runtime.index(pin) < runtime.index("\nUSER cyclaw")
     # --cert alone would still add base pip's stale vendored roots to truststore.
@@ -150,11 +150,27 @@ def test_dockerfile_refreshes_ca_certificates_before_nonroot_user() -> None:
     from_lines = [
         line.strip()
         for line in dockerfile.splitlines()
-        if line.startswith("FROM python:3.12-slim-bookworm@sha256:")
+        if line.startswith("FROM python:3.12-slim-trixie@sha256:")
     ]
     assert len(from_lines) == 2
     builder, runtime = from_lines
     assert builder.split(" AS ")[0] == runtime
+
+
+def test_runtime_image_ships_without_pip() -> None:
+    """pip runs only in the builder; the runtime image must not regain an installer (#1816)."""
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    _, builder, runtime = re.split(r"(?m)^FROM ", dockerfile)
+    # The builder checks the resolved set while pip exists, then removes pip
+    # before its site-packages is copied into the runtime stage.
+    assert builder.index("python -m pip check") < builder.index("python -m pip uninstall --yes pip")
+    # The base image's own pip, scripts and ensurepip wheel go before that copy.
+    purge = runtime.index("/usr/local/lib/python3.12/ensurepip/_bundled/pip-*.whl")
+    assert purge < runtime.index("COPY --from=builder /usr/local/lib/python3.12/site-packages")
+    assert "/usr/local/bin/pip3" in runtime[:purge]
+    # The runtime stage fails its own build if pip is importable again.
+    assert "find_spec('pip') is not None" in runtime
+    assert "python -m pip check" not in runtime
 
 
 def test_compose_forces_builtin_seccomp_and_stage_one_baseline() -> None:
