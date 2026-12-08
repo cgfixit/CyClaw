@@ -15,9 +15,9 @@ function:
 - **Ignorefile:** delete the six lapsed `.trivyignore.yaml` entries.
 - **Workflow:** re-review `codex-apply-fixes.yml` and set a new date.
 
-The PR that carries this record carries the first, second and fourth. The
-third is a protected-path commit (`docs/GITHOOKS.md`) that waits for the
-operator's override. The six entries are inert until then.
+All four are in the PR that carries this record. The ignorefile deletion is
+its own protected-path commit, made with the operator's override
+(`docs/GITHOOKS.md`).
 
 | Application image | Open records | Unique CVEs | CRITICAL / HIGH | Records with a fixed version |
 |---|---|---|---|---|
@@ -228,6 +228,5 @@ and container jobs cover that path.
   groups.
 - Alert-ID mapping and GitHub alert state (the API returned 403).
 - An arm64 image scan.
-- Any dismissal, exception or risk acceptance.
-- The `.trivyignore.yaml` deletion itself. The owner approved it, but the
-  commit gate reserves the override for the operator.
+- Any dismissal, exception or risk acceptance. The `.trivyignore.yaml` change
+  only deletes the six lapsed entries; it adds nothing.
