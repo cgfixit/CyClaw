@@ -113,6 +113,12 @@ These are deliberate GitHub Actions exceptions — documented so a dismissed cod
   - Candidate checkout uses `persist-credentials: false` and a read-only `contents: read` job token.
   - Apply-fixes prompt is loaded from a **second** checkout of the default branch into `$RUNNER_TEMP`, never from the PR tree.
   - Publication runs on a **separate** job/runner and consumes only a data patch — never candidate `.git` state, hooks, or local action definitions (see workflow header).
+  - The parent comment whose body steers Codex must come from an allowlisted `[bot]` login **and** an account GitHub reports as `type: "Bot"`; a user account cannot pass by name alone. Locked by `tests/test_codex_apply_fixes_bot_gate.py` (2026-12-08, closing a #1816 re-review residual).
+  - `secrets.CODEX` in the candidate job: the action keeps the key in its Responses API proxy, which reads it from stdin, marks itself non-dumpable and mlocks it, and Codex runs after `drop-sudo`. The workflow adds three controls:
+    - it enforces Yama `ptrace_scope >= 1` before Codex, so Codex cannot read the memory of the runner process that holds the job's secrets, and fails closed without Yama;
+    - the publish job refuses a patch that adds an OpenAI- or GitHub-credential-shaped string;
+    - the report job redacts such strings from Codex's posted summary.
+    These are locked by `tests/test_codex_apply_fixes_secret_exposure.py` (2026-12-08, closing the second #1816 re-review residual). A transformed key, such as a base64 copy, is not caught by the pattern checks, so the isolation controls carry the weight.
 - **Residual:** A future workflow edit that re-introduces credentialed checkout of untrusted code, drops the owner/same-repo gate, or executes PR-supplied actions/scripts under a write token voids this acceptance. Re-open alert 1726 (or a successor) rather than dismissing again without updating this section.
 - **Related standing control:** `pr-review.yml` documents its `pull_request_target` trigger with an inline `zizmor: ignore[dangerous-triggers]` rationale (trusted base; owner-only same-repo; candidate code never executed).
 - **Last reviewed:** 2026-12-08 against `codex-apply-fixes.yml` on main `b22c8fb6` (#1816 item 4). Changes since the `ae767ed9` review: action pin bumps (setup-python v7.1.0, codex-action v1.14) and a stricter publish path guard (`--no-renames`, case-folded paths, instruction directories and file names denied). Re-checked in the file, not inferred from alert state:

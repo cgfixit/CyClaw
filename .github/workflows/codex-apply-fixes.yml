@@ -100,10 +100,13 @@ jobs:
               "codecov[bot]",
               "coderabbitai[bot]",
               "sonarcloud[bot]",
-              "gitleaks",
             ]);
+            // A login string is not an identity: an ordinary user account can
+            // hold any name that is not reserved. Require GitHub's own account
+            // type as well, so only GitHub App / bot accounts can author the
+            // parent comment whose body steers Codex (#1816 re-review residual).
             const isBotAuthor = (user) => {
-              if (!user) return false;
+              if (!user || user.type !== "Bot") return false;
               const login = (user.login || "").toLowerCase();
               return knownBots.has(login);
             };
@@ -315,6 +318,24 @@ jobs:
               "utf8",
             );
 
+      - name: Enforce same-user ptrace isolation before Codex
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Runner.Worker keeps this job's secrets, secrets.CODEX included, in
+          # memory, and Codex runs as the same user once the action drops sudo.
+          # Yama ptrace_scope >= 1 stops a process from reading the memory of a
+          # same-user process that is not its descendant. The API proxy also
+          # marks itself non-dumpable. Raise the scope while sudo still exists;
+          # fail closed if Yama is absent (#1816 residual).
+          scope_file=/proc/sys/kernel/yama/ptrace_scope
+          [ -r "$scope_file" ]
+          if [ "$(cat "$scope_file")" -lt 1 ]; then
+            sudo sysctl -w kernel.yama.ptrace_scope=1
+          fi
+          [ "$(cat "$scope_file")" -ge 1 ]
+          echo "kernel.yama.ptrace_scope=$(cat "$scope_file")"
+
       - name: Run Codex (workspace write)
         id: run_codex
         uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec  # v1.14
@@ -459,6 +480,18 @@ jobs:
               if name in paths and meta.split()[0] not in (b'100644', b'100755'):
                   raise SystemExit('Refusing symlink/submodule patch')
           PYCODE
+          # The candidate runner held secrets.CODEX behind the API proxy and a
+          # read-only GITHUB_TOKEN. The branch is a way out, so refuse any added
+          # line shaped like an OpenAI or GitHub credential (#1816 residual).
+          # One grep over a file: grep -q in a pipe under pipefail can SIGPIPE
+          # the writer and turn a match into a pass. --text keeps binary files
+          # in the scan; without it a file with a NUL byte shows only
+          # "Binary files ... differ" and hides a verbatim credential.
+          git_safe diff --cached --no-ext-diff --no-textconv --text -U0 > "$RUNNER_TEMP/staged.diff"
+          if grep -E -q '^\+.*(sk-(proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})' "$RUNNER_TEMP/staged.diff"; then
+            echo 'Refusing a patch that adds a credential-shaped string.' >&2
+            exit 1
+          fi
           if git_safe diff --cached --no-ext-diff --no-textconv --quiet; then
             echo 'changed=false' >> "$GITHUB_OUTPUT"
             exit 0
@@ -526,7 +559,13 @@ jobs:
             const status = process.env.JOB_STATUS || "unknown";
             const changed = process.env.CHANGED === "true";
             const trigger = process.env.TRIGGER || "apply fixes";
-            const agentText = (process.env.CODEX_FINAL_MESSAGE || "").trim();
+            // Codex's summary is posted verbatim. GitHub masks only the exact
+            // secret in job outputs, so redact anything credential-shaped too
+            // (#1816 residual).
+            const credentialShaped = /sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}/g;
+            const agentText = (process.env.CODEX_FINAL_MESSAGE || "")
+              .replace(credentialShaped, "[redacted credential-shaped string]")
+              .trim();
             const lines = [
               marker,
               "## Codex apply-fixes result",
