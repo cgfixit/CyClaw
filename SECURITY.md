@@ -39,8 +39,10 @@ Debian image exceptions, when there are any, are encoded only in `.trivyignore.y
   - libtirpc3 CVE-2026-85977.
 
   The trixie base ships none of GnuTLS, krb5 or libtirpc, so all six findings
-  are gone from the image rather than accepted. Their `.trivyignore.yaml` entries
-  were deleted with the owner's sign-off.
+  are gone from the image rather than accepted. Their `.trivyignore.yaml`
+  entries are inert, because Trivy skips an entry past its `expired_at`.
+  Deleting them is a protected-path commit that only the operator can
+  authorize (`docs/GITHOOKS.md`); it is pending on #1816.
 - **Evidence:** [2026-12-07 scanner refresh](docs/audits/2026-12-07-scanner-refresh-1816.md).
   It records:
   - the exact application image, built and scanned by Trivy v0.72.0 with
