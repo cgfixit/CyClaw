@@ -121,7 +121,7 @@ These are deliberate GitHub Actions exceptions — documented so a dismissed cod
   - `publish` re-verifies the PR identity and head and applies a size-capped data patch to a fresh checkout. Git runs with empty hooks, no fsmonitor, external diff, textconv or global/system config. The path and mode guard runs before the commit, the token exists only in the push step, and the push uses an exact `--force-with-lease`.
 - **Residual noted in this review (not a regression):**
   - The parent-comment allowlist matches on login only and ignores `user.type`. It includes the bare `gitleaks` login, which is an ordinary user name, not a `[bot]` app identity. The owner still has to approve the exact SHA, so this is a prompt-steering path into Codex, not a write path. The publish deny-list still bounds where a patch can land. Fixed by [#1881](https://github.com/cgfixit/CyClaw/pull/1881), which also requires `type: "Bot"`.
-  - `secrets.CODEX` is present in the `candidate` job beside the checked-out tree. The tree is owner-authored and same-repo, but it can include agent-written commits.
+  - `secrets.CODEX` is present in the `candidate` job beside the checked-out tree. The tree is owner-authored and same-repo, but it can include agent-written commits. The action keeps the key in a non-dumpable proxy; [#1881](https://github.com/cgfixit/CyClaw/pull/1881) adds same-user ptrace isolation, a credential-shaped-patch refusal and summary redaction.
 - **Review date:** next change to the `codex-apply-fixes.yml` gate/candidate/publish jobs, or 2027-03-01, whichever comes first.
 
 ## Code-scanning dismissals
