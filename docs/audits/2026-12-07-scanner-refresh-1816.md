@@ -22,7 +22,7 @@ its own protected-path commit, made with the operator's override
 | Application image | Open records | Unique CVEs | CRITICAL / HIGH | Records with a fixed version |
 |---|---|---|---|---|
 | main as built (bookworm) | 428 | 221 | 2 / 89 | 55 |
-| **final (trixie, pinned, no pip)** | **225** | **123** | **0 / 47** | **30, all `filelock` (#1878)** |
+| **final (trixie, pinned, no pip)** | **225** | **123** | **0 / 47** | **30, all `filelock` (#1776)** |
 
 In the final image:
 - none of the six lapsed IDs is present, and no record comes from pip or its
@@ -109,7 +109,7 @@ revision's ledger; the trixie move superseded its pins.
 
 | Finding | Where it lives | Owner and next step |
 |---|---|---|
-| `filelock 4.2.4`, 30 records, fixed in 4.3.0 | runtime lock | Dependabot #1878 (lock bump) |
+| `filelock 4.2.4`, 30 records (5 MEDIUM, 25 LOW), fixed in 4.3.0 | runtime lock | #1776's single lock regeneration. Dependabot's lock-only bump #1878 was closed: CI refuses a partial runtime-lock edit ("regenerate the entire runtime set") |
 | `msgpack 1.1.2` (HIGH ×2), `urllib3 2.7.0` (HIGH ×2, MEDIUM), `setuptools 70.3.0` (HIGH, MEDIUM, LOW) | **vendored inside pip 26.2.2** (`pip/_vendor/vendor.txt`), not the installed packages: site-packages has `urllib3 2.8.0` and `setuptools 84.1.0` | Owner decision, see below |
 
 This settles where `msgpack 1.1.2` comes from. Earlier drift reports called it
