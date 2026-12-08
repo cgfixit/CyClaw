@@ -81,13 +81,17 @@ def test_publish_regex_ignores_ordinary_text(text: str) -> None:
 @pytest.mark.skipif(shutil.which("grep") is None, reason="grep is not installed")
 def test_publish_refusal_under_real_grep(tmp_path: Path) -> None:
     grep = shutil.which("grep") or "grep"
+    # Hand grep the pattern in a file. Git for Windows ships an MSYS grep, and
+    # MSYS brace-expands argv from native callers, so "{20,}" would be mangled.
+    patterns = tmp_path / "patterns.txt"
+    patterns.write_text(_publish_regex() + "\n", encoding="utf-8")
     clean = tmp_path / "clean.diff"
     clean.write_text("+++ b/gate.py\n+value = 1\n", encoding="utf-8")
     leaked = tmp_path / "leaked.diff"
     leaked.write_text(f"+++ b/gate.py\n+value = '{_GITHUB_APP}'\n", encoding="utf-8")
     for path, expected in ((clean, 1), (leaked, 0)):
         result = subprocess.run(  # noqa: S603 -- the workflow's own pattern on synthetic input
-            [grep, "-E", "-q", _publish_regex(), str(path)],
+            [grep, "-E", "-q", "-f", str(patterns), str(path)],
             capture_output=True,
             text=True,
             timeout=30,
