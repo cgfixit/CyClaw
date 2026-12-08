@@ -53,6 +53,17 @@ def test_is_bot_author_requires_the_bot_account_type() -> None:
     assert 'user.type !== "Bot"' in _bot_check_source()
 
 
+def test_both_parent_paths_carry_the_account_type_to_the_final_check() -> None:
+    # Both parent lookups must record GitHub's account type, and the final gate
+    # must check it. Losing it would fail closed (every approval refused), so
+    # this guards availability as well as the type check itself.
+    script = _gate_script()
+    assert 'author_type: data.user?.type || ""' in script  # review-comment parent
+    assert 'author_type: prior.user?.type || ""' in script  # issue-comment fallback
+    assert ".find((c) => isBotAuthor(c.user))" in script
+    assert "isBotAuthor({ login: parent.author, type: parent.author_type })" in script
+
+
 _CASES = [
     ({"login": "chatgpt-codex-connector[bot]", "type": "Bot"}, True),
     ({"login": "github-actions[bot]", "type": "Bot"}, True),
