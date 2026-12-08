@@ -6,10 +6,16 @@ This document is the operator guide for running CyClaw from the published contai
 image. It does **not** replace [`setup-guide.md`](../setup-guide.md) (native install)
 or [`docs/THREAT_MODEL.md`](./THREAT_MODEL.md) (threat scope).
 
-The image includes `nemoguardrails==0.24.1`; the Dockerfile runs `pip check`
-and `python -m guardrails.verify_install` as the runtime user with build
-networking disabled, so a failed engine or allow/refuse check stops the build
-before publication. Runtime fallback behavior is unchanged.
+The image includes `nemoguardrails==0.24.1`. The Dockerfile's builder stage runs
+`pip check` and then uninstalls pip. The runtime stage then runs
+`python -m guardrails.verify_install` as the runtime user, with build
+networking disabled. A failed dependency, engine or allow/refuse check stops
+the build before publication. Runtime fallback behavior is unchanged.
+
+The runtime image ships **no pip** (#1816): no module, no `pip` script and no
+ensurepip wheel. To change a dependency, change the hashed locks and rebuild the
+image. Never install into a running container; the hardened container is
+`read_only` anyway.
 
 ## What is published
 
@@ -219,7 +225,7 @@ First-time package settings (org/user admin):
 
 | Path | Role |
 |---|---|
-| [`Dockerfile`](../Dockerfile) | Multi-stage, digest-pinned base, pip-only install, non-root, healthcheck |
+| [`Dockerfile`](../Dockerfile) | Multi-stage, digest-pinned `python:3.12-slim-trixie` base, hashed-lock pip install in the builder only (no pip in the runtime image), non-root, healthcheck |
 | [`docker-compose.yml`](../docker-compose.yml) | Host loopback publish + hardening + optional Falco profile |
 | [`.dockerignore`](../.dockerignore) | Keeps state/secrets out of build context |
 | [`deploy/seccomp/README.md`](../deploy/seccomp/README.md) | Builtin seccomp status; Stage 3 custom profile not yet generated |

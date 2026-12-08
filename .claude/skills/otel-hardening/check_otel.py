@@ -737,15 +737,16 @@ INVENTORY: tuple[dict[str, object], ...] = (
     {
         "name": "apt package install (container build)", "category": 3, "controls": {},
         "url": "Dockerfile",
-        "versions": "`apt-get update` + `apt-get install --no-install-recommends ca-certificates=<pinned "
-                    "deb12u1 build>` in the Dockerfile's build stage, list files removed in the same layer; "
-                    "no apt at runtime (the final verify step runs with --network=none)",
+        "versions": "`apt-get update` + `apt-get install --no-install-recommends` of exact trixie (deb13) "
+                    "builds: ca-certificates in both stages, plus the runtime stage's trixie-security pins; "
+                    "list files removed in the same layer; no apt at runtime (the final verify step runs "
+                    "with --network=none)",
         "enforcement": "Debian mirror access at image-build time, version-pinned: intentional functional "
                        "egress, the same class as the pip-install row's build-stage pip. apt has no telemetry "
                        "mechanism (popularity-contest is not installed); nothing here reads the canonical "
                        "names",
         "scope": "the container build only",
-        "reviewed": "2026-10-13",
+        "reviewed": "2026-12-08",
         "evidence": "Dockerfile apt-get update / install lines (own sweep on PR #1637, eleventh round: the "
                     "Dockerfile's pip was sited, its apt was not)",
     },
