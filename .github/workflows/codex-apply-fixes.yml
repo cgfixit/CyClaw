@@ -100,10 +100,13 @@ jobs:
               "codecov[bot]",
               "coderabbitai[bot]",
               "sonarcloud[bot]",
-              "gitleaks",
             ]);
+            // A login string is not an identity: an ordinary user account can
+            // hold any name that is not reserved. Require GitHub's own account
+            // type as well, so only GitHub App / bot accounts can author the
+            // parent comment whose body steers Codex (#1816 re-review residual).
             const isBotAuthor = (user) => {
-              if (!user) return false;
+              if (!user || user.type !== "Bot") return false;
               const login = (user.login || "").toLowerCase();
               return knownBots.has(login);
             };

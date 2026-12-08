@@ -119,6 +119,7 @@ These are deliberate GitHub Actions exceptions — documented so a dismissed cod
   - Candidate checkout uses `persist-credentials: false` and a read-only `contents: read` job token.
   - Apply-fixes prompt is loaded from a **second** checkout of the default branch into `$RUNNER_TEMP`, never from the PR tree.
   - Publication runs on a **separate** job/runner and consumes only a data patch — never candidate `.git` state, hooks, or local action definitions (see workflow header).
+  - The parent comment whose body steers Codex must come from an allowlisted `[bot]` login **and** an account GitHub reports as `type: "Bot"`; a user account cannot pass by name alone. Locked by `tests/test_codex_apply_fixes_bot_gate.py` (2026-12-08, closing a #1816 re-review residual).
 - **Residual:** A future workflow edit that re-introduces credentialed checkout of untrusted code, drops the owner/same-repo gate, or executes PR-supplied actions/scripts under a write token voids this acceptance. Re-open alert 1726 (or a successor) rather than dismissing again without updating this section.
 - **Related standing control:** `pr-review.yml` documents its `pull_request_target` trigger with an inline `zizmor: ignore[dangerous-triggers]` rationale (trusted base; owner-only same-repo; candidate code never executed).
 - **Last reviewed:** 2026-10-23 against `codex-apply-fixes.yml` on main `ae767ed9`: owner/SHA gating, isolated candidate execution and the data-only publish step remain in place. Alert state is not used as evidence of safety.
