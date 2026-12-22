@@ -19,7 +19,7 @@
 # a compatible training stack is verified on CUDA. See README.md.
 
 unsloth==2026.9.4
-transformers==5.17.0
+transformers==5.25.0
 trl==1.13.0
 datasets==5.0.1
 accelerate==1.15.0
