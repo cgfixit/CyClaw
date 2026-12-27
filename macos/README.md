@@ -25,6 +25,7 @@ log paths follow that checkout's `config.yaml`, so they need not live under
 | `cyclaw-public-env.sh` | Sourced by the rc block. Exports non-secret dotenv settings. Reads the secret classification from `utils/secret-policy.tsv` (shared with Python and PowerShell) and refuses to run without it. |
 | `setup-fsconnect.sh` | Creates confined `~/CyClaw-FS` (`chmod 700`). Unless `--prepare-only`, enables list/stat/read via `_enable_fsconnect_readlist.py`. |
 | `_enable_fsconnect_readlist.py` | Writes the confined read/list `fsconnect:` profile into `config.yaml` (writes stay off). |
+| `github-runner/` | On-demand GitHub runner for the e2e on your own Mac: `start-cyclaw-runner.sh`, and `start-cyclaw-runner.command` to double-click. See [below](#run-the-e2e-on-your-own-mac). |
 | `cyclaw-keychain-set.sh` | Interactive Keychain store. Bare `-w` (secret never in argv); `-T /usr/bin/security`. Requires a TTY. |
 | `cyclaw-keychain-env.sh` | Fetch one Keychain item, export it, `exec` the wrapped command. Fail-closed if missing/empty. |
 | `generate_service_plist.py` | Supervised LaunchAgent for `gate.py` (`--service gate`). Highest-risk generator: refuses to write without `--confirm` **and** a non-empty `--reason`. `KeepAlive: {SuccessfulExit: false}` (crash-only restart, never after a clean stop), `ThrottleInterval` 30s default, optional `--api-key-service` chains the Keychain wrapper. Never loads the agent itself. |
@@ -194,6 +195,41 @@ it private and delete any saved copy after pairing. It contains no API key.
 clears the exact libsecret service/account and the selected key file; run it
 with the same `XDG_CONFIG_HOME` as at launch. If `secret-tool` is unavailable
 or clearing fails, the uninstaller says the keyring still needs manual verification.
+
+## Run the e2e on your own Mac
+
+`github-runner/` lets you run `.github/workflows/macbook-e2e.yml` on your Mac:
+CyClaw is installed into a throwaway home and driven against your real Ollama.
+**Nothing starts at login.** The Mac is a GitHub runner only while the window
+is open, and only for the one run that window started.
+
+Install once from a clone, and again whenever these files change:
+
+```bash
+install -d ~/Github-Runners/cyclaw
+install -m 755 macos/github-runner/start-cyclaw-runner.* ~/Github-Runners/cyclaw/
+```
+
+Then double-click `~/Github-Runners/cyclaw/start-cyclaw-runner.command` each
+time you want a run. You can move the `.command` file to the Desktop; the `.sh`
+stays where it is. From a shell, `start-cyclaw-runner.sh` takes `--mock` (no
+Ollama needed) and `--ref BRANCH` (test a branch instead of `main`).
+
+You need an Apple Silicon Mac, Python 3.12, Ollama serving the model named in
+`config.yaml`, and `gh auth login` as an admin of the repository. The workflow
+has to be on `main` before GitHub will start it.
+
+- **What it touches.** It writes only under `~/Github-Runners/cyclaw`. It does
+  not touch `~/.CyClaw`, `~/CyClaw-FS`, the Keychain, your LaunchAgents, or a
+  CyClaw already running on 8787 (the test gateway uses 18787).
+- **Closing the window** cancels the run and unregisters the Mac.
+- **Public logs.** The repository is public, so its run logs are too. They show
+  your Mac user name in paths.
+- **Strangers' jobs.** Anyone can open a pull request that asks for a
+  self-hosted runner. The runner's label is random on every start, and a guard
+  kills any job that is not the run this window started. Still set Settings →
+  Actions → General → "Require approval for all external contributors", which
+  stops such a job earlier.
 
 ## `LaunchAgents/` — templates only
 
