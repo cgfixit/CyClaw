@@ -114,13 +114,14 @@ Debian image exceptions, when there are any, are encoded only in `.trivyignore.y
 ### Open advisories on the current pins — tracked, not accepted (2026-12-26)
 
 Nothing in this subsection is a risk acceptance, and no scanner ignore was
-added for any of it. The daily `pip-audit` job reports all four packages and
+added for any of it. The daily `pip-audit` job reports all three packages and
 stays red on `main` until they are fixed or the owner decides otherwise.
+`filelock` left this list on 2026-12-27: pinned to 4.3.3, which fixes all 30 of
+its advisories.
 Evidence and the resolver output: [2026-12-26 resync](docs/audits/2026-12-26-security-alert-resync.md).
 
 | Package (pin) | Advisory | Fixed in | Status |
 |---|---|---|---|
-| `filelock` 4.2.4 (transitive) | 30 advisories, 5 medium and 25 low (CVE-2026-144333 … 144405) | 4.3.0 (one in 4.2.12) | A lock-only bump: pinning 4.3.3 moves that one line and nothing else. Waits for the lock regeneration in [#1776](https://github.com/cgfixit/CyClaw/issues/1776). |
 | `transformers` 5.20.2 (transitive) | CVE-2026-145808 / GHSA-p9cj-vqc4-6qf6, high: the `transformers serve` command does not enforce its model pin | 5.25.0 | Not a lock-only bump. 5.25.0 requires `huggingface-hub>=2.4.0`; today's `huggingface-hub==1.32.0`, `sentence-transformers==6.1.0` and `fastembed==0.9.1` all exclude hub 2.x. CyClaw never starts `transformers serve`; Transformers is loaded in-process by `sentence-transformers` only. Owner decision in #1776. |
 | `orjson` 3.13.0 (transitive) | CVE-2026-111182, -111186, -111189, -120506 | none released | No first-party import. Tracked in [#1887](https://github.com/cgfixit/CyClaw/issues/1887). |
 | `pillow` 13.0.0 | CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9, medium: `ImageMath` integer divide and modulo can crash the process | none released | No first-party `PIL` import; nothing in CyClaw calls `ImageMath`. 13.0.0 is still the newest release. |

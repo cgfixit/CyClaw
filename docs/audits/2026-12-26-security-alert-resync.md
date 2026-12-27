@@ -4,7 +4,7 @@ Resync of `main@f49e009` against the open Dependabot alerts, the failing
 security workflows, the open issues and the two open Dependabot pull requests.
 One defect was fixed (the container image had stopped building), one pin pair
 moved in the optional LoRA kit, and the rest is recorded here with the evidence
-for an owner decision. No runtime dependency pin and no hashed lock changed.
+for an owner decision. The only runtime dependency that moved is `filelock`, 4.2.4 to 4.3.3.
 
 ## Result at a glance
 
@@ -12,12 +12,12 @@ for an owner decision. No runtime dependency pin and no hashed lock changed.
 |---|---|---|
 | Container image build | **Broken since 2026-12-15/16.** `apt-get` could not find the pinned shadow version | **Fixed.** Base digest and shadow pins moved; image built and booted |
 | glibc alerts fixed in `2.41-12+deb13u6` | Open against the last image that built | New base ships `deb13u6`; the next Trivy image scan should close them |
-| `filelock` 4.2.4, 90 Dependabot alerts | Open | Fix proven (4.3.3 moves one lock line). Not applied: lock regeneration is restricted to an arm64 macOS host |
+| `filelock` 4.2.4, 90 Dependabot alerts | Open | **Fixed.** 4.3.3, with the locks regenerated on a hosted arm64 Mac |
 | `transformers` 5.20.2, CVE-2026-145808 (high), 3 lock alerts | Open | Not a lock-only bump. Needs `huggingface-hub` 2.x. Owner decision |
 | `transformers` 5.17.0 in the LoRA kit, 1 alert | Open | **Fixed.** 5.25.1, with `datasets` 5.1.0 so the pins still resolve together |
 | `orjson` 3.13.0, 3 alerts | Open | No fixed release exists |
 | `pillow` 13.0.0, 3 alerts | Open | No fixed release exists |
-| Daily `pip-audit` on `main` | Red every day since at least 2026-12-21 | Still red after this PR: it reports the four packages above |
+| Daily `pip-audit` on `main` | Red every day since at least 2026-12-21 | Still red after this PR: it reports `transformers`, `orjson` and `pillow` |
 
 ## Scope and what could not be read
 
@@ -129,7 +129,7 @@ One difference from CI: the local build used a copy of the `Dockerfile` with
 three extra lines that make `pip` trust the session proxy's CA. Those lines are
 not in the repository.
 
-## filelock: one lock line, waiting for the Mac
+## filelock: one lock line, regenerated on a hosted Mac
 
 All 90 `filelock` alerts (30 advisories in each of the three runtime locks, 5
 medium and 25 low) are fixed in 4.3.0; one is already fixed in 4.2.12. PyPI
@@ -148,20 +148,21 @@ A scratch run of the `uv pip compile` call from
   `filelock==4.2.4` to `filelock==4.3.3`.
 
 4.3.3 is the pick the owner recorded in issue #1776: the newest 4.3.x more
-than a week old. It was not applied here. `locks/README.md` restricts lock
-generation to an arm64 macOS host and the refresh scripts refuse to run
-elsewhere; the scratch output was not copied into the repository.
+than a week old.
 
-On the Mac:
+**Applied 2026-12-27.** `locks/README.md` restricts lock generation to an arm64
+macOS host. The new `.github/workflows/refresh-locks.yml` runs both refresh
+scripts, unmodified, on GitHub's hosted arm64 macOS runner (uv 0.13.17):
 
-```bash
-# 1. add `filelock==4.3.3` to constraints.txt as a pinned transitive
-bash scripts/refresh-runtime-lock.sh --upgrade-package filelock
-bash scripts/refresh-ci-locks.sh --upgrade-package filelock
-python3 scripts/check_lock_contract.py
-```
+- **Control, run 52031315250:** with unchanged inputs, all 23 files in `locks/`
+  came back byte-identical to the tracked ones.
+- **With the `filelock==4.3.3` pin, run 52031592637:** only `filelock` moved, in
+  the three runtime locks, plus the fingerprints in both `*-inputs.json` files.
+  Its Linux lock is byte-identical to the scratch run above.
 
-Both scripts must run because both fingerprint `constraints.txt`.
+The locked 4.3.3 was installed by hash beside the pinned `torch`,
+`huggingface-hub` and `sentence-transformers`: `pip check` is clean and the lock
+excludes a second holder.
 
 ## transformers CVE-2026-145808: the fix needs huggingface-hub 2.x
 
@@ -223,8 +224,7 @@ resolution was tested here: these versions were not installed or run.
 No scanner ignore was added for either. Whether to add a time-boxed ignore so
 the daily `pip-audit` job can go green before upstream ships a fix is an owner
 decision under the review rule in `SECURITY.md`. An ignore for these two would
-not turn the job green on its own: it also reports `filelock` and
-`transformers`.
+not turn the job green on its own: it also reports `transformers`.
 
 ## LoRA kit pins
 
@@ -257,8 +257,8 @@ the newest release, 2026.12.16 (which requires `transformers<=5.18.0`,
 
 | Issue | State after this resync |
 |---|---|
-| #1885 dependency drift | Its suggested base-digest and shadow-pin refresh is done here. Its `filelock` suggestion waits for the lock regeneration |
-| #1776 lock regeneration | Still the gate for `filelock`. Gains the `transformers` finding: the fix is a four-pin move, not a transitive bump |
+| #1885 dependency drift | Its suggested base-digest and shadow-pin refresh is done here. Its `filelock` suggestion is done too, with the locks regenerated on a hosted Mac |
+| #1776 lock regeneration | `filelock` is done, and `refresh-locks.yml` removes the need for a Mac. Still open for the version bumps it plans, and for `transformers`: a four-pin move, not a transitive bump |
 | #1887 `orjson` | Unchanged: 3.13.0 is still the newest release |
 | #1816 residual scanner findings | The image it tracks has not built since 2026-12-16; the next scan after this PR is the first on a current base |
 | #1841 scanner sweep items, #1874 index cleanup, #1746 Windows 10 | Not touched. No commit on `main` since their last update touches the files they name |
