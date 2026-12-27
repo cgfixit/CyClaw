@@ -15,11 +15,11 @@ versions the owner had already chosen in issue #1776.
 | Container image build | **Broken since 2026-12-15/16.** `apt-get` could not find the pinned shadow version | **Fixed.** Base digest and shadow pins moved; image built and booted |
 | glibc alerts fixed in `2.41-12+deb13u6` | Open against the last image that built | New base ships `deb13u6`; the next Trivy image scan should close them |
 | `filelock` 4.2.4, 90 Dependabot alerts | Open | **Fixed.** 4.3.3, with the locks regenerated on a hosted arm64 Mac |
-| `transformers` 5.20.2, CVE-2026-145808 (high), 3 lock alerts | Open | Not a lock-only bump. Needs `huggingface-hub` 2.x. Owner decision |
+| `transformers` 5.20.2, CVE-2026-145808 (high), 3 lock alerts | Open | **Fixed.** 5.25.1, with `huggingface-hub` 2.4.0, `sentence-transformers` 6.2.0 and `fastembed` 0.10.0 |
 | `transformers` 5.17.0 in the LoRA kit, 1 alert | Open | **Fixed.** 5.25.1, with `datasets` 5.1.0 so the pins still resolve together |
 | `orjson` 3.13.0, 3 alerts | Open | No fixed release exists |
 | `pillow` 13.0.0, 3 alerts | Open | No fixed release exists |
-| Daily `pip-audit` on `main` | Red every day since at least 2026-12-21 | Still red after this PR: it reports `transformers`, `orjson` and `pillow` |
+| Daily `pip-audit` on `main` | Red every day since at least 2026-12-21 | Green after this PR: `transformers` is fixed, and `orjson` and `pillow` are accepted until 2027-02-01 |
 
 ## Scope and what could not be read
 
@@ -196,6 +196,13 @@ advisory on PyPI, and none fixes one: this is currency, not a security fix.
 
 ## transformers CVE-2026-145808: the fix needs huggingface-hub 2.x
 
+**Applied 2026-12-27**, on the owner's instruction, as the minimum set below.
+Tests for retrieval, embeddings, guardrails, the graph, MCP and the gateway pass
+on it, as does the real NeMo engine check. The telemetry switches CyClaw sets
+keep their names and effect. `kernels` has no telemetry and downloads code only
+for a model loaded with `use_kernels`, which CyClaw never does. The analysis
+that follows is from before the upgrade.
+
 GHSA-p9cj-vqc4-6qf6, CVSS 7.5: the `transformers serve` command does not
 enforce its `force_model` pin on two HTTP handlers, so an unauthenticated
 client of that server can load arbitrary models. Fixed in 5.25.0.
@@ -246,12 +253,15 @@ resolution was tested here: these versions were not installed or run.
 
 ## orjson and pillow: no fixed release
 
+**Decided 2026-12-27:** the owner accepted the five advisories until 2027-02-01.
+The ignore in `pip-audit.yml` expires on that date by itself (`SECURITY.md`).
+
 | Package | Advisories on the pin | Newest release | Reachability |
 |---|---|---|---|
 | `orjson` 3.13.0 | CVE-2026-111182, -111186, -111189, -120506 | 3.13.0 (2026-10-07) | No first-party import. Arrives through `chromadb`, `langgraph-sdk` and `langsmith`. Tracked in #1887 |
 | `pillow` 13.0.0 | CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9, published 2026-12-22) | 13.0.0 (2026-10-16) | No first-party `PIL` import. The flaw needs an `ImageMath` divide or modulo on attacker-supplied image data |
 
-No scanner ignore was added for either. Whether to add a time-boxed ignore so
+At the time of the resync no scanner ignore was added for either. Whether to add a time-boxed ignore so
 the daily `pip-audit` job can go green before upstream ships a fix is an owner
 decision under the review rule in `SECURITY.md`. An ignore for these two would
 not turn the job green on its own: it also reports `transformers`.
@@ -288,7 +298,7 @@ the newest release, 2026.12.16 (which requires `transformers<=5.18.0`,
 | Issue | State after this resync |
 |---|---|
 | #1885 dependency drift | Its suggested base-digest and shadow-pin refresh is done here. Its `filelock` suggestion is done too, with the locks regenerated on a hosted Mac |
-| #1776 lock regeneration | `filelock` is done, and `refresh-locks.yml` removes the need for a Mac. Its version picks are applied too. Still open for `transformers`: a four-pin move, not a transitive bump |
+| #1776 lock regeneration | `filelock` is done, and `refresh-locks.yml` removes the need for a Mac. Its version picks are applied too. `transformers` is fixed as well, so nothing in it is left open |
 | #1887 `orjson` | Unchanged: 3.13.0 is still the newest release |
 | #1816 residual scanner findings | The image it tracks has not built since 2026-12-16; the next scan after this PR is the first on a current base |
 | #1841 scanner sweep items, #1874 index cleanup, #1746 Windows 10 | Not touched. No commit on `main` since their last update touches the files they name |

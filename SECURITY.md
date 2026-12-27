@@ -106,25 +106,29 @@ Debian image exceptions, when there are any, are encoded only in `.trivyignore.y
 
 ### pillow 13.0.0 — retires the pillow 12.3.0 acceptance
 
-- **Pin:** `pillow==13.0.0` and `fastembed==0.9.1` in `constraints.txt`, the conda manifest, and the regenerated runtime locks.
+- **Pin:** `pillow==13.0.0` and `fastembed==0.10.0` in `constraints.txt`, the conda manifest, and the regenerated runtime locks.
 - **Evidence (2026-10-29):** [FastEmbed 0.9.1](https://pypi.org/pypi/fastembed/0.9.1/json) requires `pillow<14.0,>=10.3.0` on Python 3.12. 0.9.0 required `pillow<13`. OSV records [PYSEC-2026-4327](https://osv.dev/vulnerability/PYSEC-2026-4327) and [PYSEC-2026-4332](https://osv.dev/vulnerability/PYSEC-2026-4332) as fixed in pillow 13.0.0, along with the image and Arrow advisories previously accepted at 12.3.0. The pip-audit `PILLOW_IGNORES` list is removed. Chromadb CVE-2026-45829 / 45830 / 45831 / 45833 ignores stay.
 - **Prior block:** #1742 failed with `ResolutionImpossible` because fastembed 0.9.0 capped pillow below 13. That cap is gone in 0.9.1. `nemoguardrails==0.24.1` requires `fastembed>=0.2.2`, so 0.9.1 resolves.
 - **What this is not:** a new exception. A pin below 13.0.0 reopens the assessment. The [text/RAG memo](docs/security-philosophy/pillow-risk-acceptance.md) is the historical record of the retired acceptance, not a live exception.
 
-### Open advisories on the current pins — tracked, not accepted (2026-12-26)
+### orjson 3.13.0 and pillow 13.0.0 — accepted until 2027-02-01
 
-Nothing in this subsection is a risk acceptance, and no scanner ignore was
-added for any of it. The daily `pip-audit` job reports all three packages and
-stays red on `main` until they are fixed or the owner decides otherwise.
-`filelock` left this list on 2026-12-27: pinned to 4.3.3, which fixes all 30 of
-its advisories.
-Evidence and the resolver output: [2026-12-26 resync](docs/audits/2026-12-26-security-alert-resync.md).
+- **Decision:** the owner accepted these five advisories on 2026-12-27, because
+  neither package has a fixed release. The `transformers` and `filelock`
+  findings from the [2026-12-26 resync](docs/audits/2026-12-26-security-alert-resync.md)
+  were fixed by upgrading.
+- **Scope:** exactly these versions and CVEs.
 
-| Package (pin) | Advisory | Fixed in | Status |
+| Package | Advisories | Why accepted | What is not proven |
 |---|---|---|---|
-| `transformers` 5.20.2 (transitive) | CVE-2026-145808 / GHSA-p9cj-vqc4-6qf6, high: the `transformers serve` command does not enforce its model pin | 5.25.0 | Not a lock-only bump. 5.25.0 requires `huggingface-hub>=2.4.0`; today's `huggingface-hub==1.32.0`, `sentence-transformers==6.1.0` and `fastembed==0.9.1` all exclude hub 2.x. CyClaw never starts `transformers serve`; Transformers is loaded in-process by `sentence-transformers` only. Owner decision in #1776. |
-| `orjson` 3.13.0 (transitive) | CVE-2026-111182, -111186, -111189, -120506 | none released | No first-party import. Tracked in [#1887](https://github.com/cgfixit/CyClaw/issues/1887). |
-| `pillow` 13.0.0 | CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9, medium: `ImageMath` integer divide and modulo can crash the process | none released | No first-party `PIL` import; nothing in CyClaw calls `ImageMath`. 13.0.0 is still the newest release. |
+| `orjson` 3.13.0 | CVE-2026-111182, -111186, -111189, -120506 | No first-party import; it arrives through `chromadb`, `langgraph-sdk` and `langsmith` | Whether those libraries' own calls can reach the flaws ([#1887](https://github.com/cgfixit/CyClaw/issues/1887)) |
+| `pillow` 13.0.0 | CVE-2026-137940 | The flaw needs an `ImageMath` divide or modulo on image data. CyClaw imports no `PIL` and handles no images | — |
+
+- **Expiry is enforced.** `pip-audit.yml` ignores them only before 2027-02-01.
+  From that date the job reports them again with no edit needed.
+- **Review:** when either package ships a fix, or on 2027-02-01, whichever is
+  first. Upgrade and remove the ignore; renewing it needs a new owner decision.
+- `.osv-scanner.toml` and `.trivyignore.yaml` have no entry for these.
 
 ## Accepted Workflow Risks
 
