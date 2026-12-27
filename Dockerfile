@@ -5,14 +5,16 @@
 # Aligns with v1.9.0 pyproject + constraints; CI uses the same runtime locks.
 
 # Pinned to the multi-arch OCI index digest of the 3.12-slim-trixie tag
-# (Python 3.12.16 on debian:trixie-slim, image built 2026-11-24, pinned
-# 2026-12-07): a bare tag is mutable, so a re-tagged/compromised base image
+# (Python 3.12.16 on debian:trixie-slim, image built 2026-12-19, pinned
+# 2026-12-26): a bare tag is mutable, so a re-tagged/compromised base image
 # would silently enter every build. The tag is kept alongside the digest for
 # human readability; re-pin on any base-image bump, and move the exact apt
-# pins below with it. Trixie replaced bookworm (Debian LTS) under #1816 D3:
+# pins below with it. This digest carries glibc 2.41-12+deb13u6 (DSA-6693-1);
+# the 2026-11-24 one it replaced had deb13u5 (#1885).
+# Trixie replaced bookworm (Debian LTS) under #1816 D3:
 # the trixie base ships no GnuTLS, krb5 or libtirpc, and carries no CRITICAL
 # image findings (docs/audits/2026-12-07-scanner-refresh-1816.md).
-FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS builder
+FROM python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS builder
 
 WORKDIR /app
 
@@ -89,7 +91,7 @@ RUN --network=none python -m pip check && \
 # Runtime stage
 # Same digest as the builder stage above (both MUST match — they are meant to
 # be the identical image); see the builder FROM line for the pin rationale.
-FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
 WORKDIR /app
 
@@ -110,10 +112,18 @@ COPY --from=builder /usr/local/bin /usr/local/bin
 COPY . .
 
 # DLA-4845-1: refresh runtime trust too; the builder system bundle is not copied.
-# The other pins are trixie-security updates the pinned base does not carry yet
-# (#1816): OpenSSL 3.5.10 (libssl3t64, openssl, openssl-provider-legacy),
-# zstd and shadow (login.defs, passwd). Exact versions, the same as
-# ca-certificates: refresh them on a base-digest bump, never by upgrading all.
+# The other pins are trixie-security fixes (#1816): OpenSSL 3.5.10 (libssl3t64,
+# openssl, openssl-provider-legacy), zstd and shadow (login.defs, passwd). The
+# base digest above already ships every one of them, so today this RUN upgrades
+# nothing; it holds the floor if the base is ever re-pinned to an older image.
+# Exact versions, the same as ca-certificates: refresh them on a base-digest
+# bump, never by upgrading all.
+# An exact pin on a trixie-security version stops resolving the day Debian
+# publishes its successor, and that fails this build on purpose. It happened
+# between 2026-12-15 and 2026-12-16: DSA-6714-1 replaced shadow
+# 1:4.17.4-2+deb13u1 with 1:4.17.5-0+deb13u1, and every image build was red
+# until the pins moved (#1885). The fix is to re-pin the digest and these
+# versions together.
 # Only the runtime stage needs them; the builder's system libraries are not copied.
 # Root only; must run before USER cyclaw.
 # Quoted so /bin/sh does not treat ~ as home-dir expansion. Do not apt-get upgrade.
@@ -124,8 +134,8 @@ RUN apt-get update \
       'openssl=3.5.10-1~deb13u1' \
       'openssl-provider-legacy=3.5.10-1~deb13u1' \
       'libzstd1=1.5.7+dfsg-1+deb13u1' \
-      'login.defs=1:4.17.4-2+deb13u1' \
-      'passwd=1:4.17.4-2+deb13u1' \
+      'login.defs=1:4.17.5-0+deb13u1' \
+      'passwd=1:4.17.5-0+deb13u1' \
  && rm -rf /var/lib/apt/lists/*
 
 # Non-root user (Veeam-style least privilege)
