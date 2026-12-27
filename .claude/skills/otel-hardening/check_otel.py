@@ -993,6 +993,9 @@ INVENTORY_ALIASES: dict[str, str] = {
     "aiohttp": "core web/runtime libs",  # transitive HTTP client (nemoguardrails, chromadb)
     "pillow": "core web/runtime libs",  # local image codec (fastembed, sentence-transformers); no telemetry
     "certifi": "core web/runtime libs",  # local CA bundle (httpx/requests), no telemetry
+    # File locks (huggingface_hub, torch), no telemetry. 4.3.3 source read 2026-12-27: no
+    # HTTP client or URL; its one `socket` use is gethostname(), written into lock files.
+    "filelock": "core web/runtime libs",
     "oauthlib": "core web/runtime libs",  # local OAuth signing/validation (requests-oauthlib); no transport
     "pydantic": "core web/runtime libs", "numpy": "core web/runtime libs",
     "nltk": "core web/runtime libs", "pyyaml": "core web/runtime libs",
