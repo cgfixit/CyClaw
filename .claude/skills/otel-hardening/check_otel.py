@@ -151,13 +151,18 @@ LAST_VERIFIED_VENDOR_PINS = {
     # langgraph 1.2.15 -> 1.2.22 still have zero hits for the same terms; the
     # tracing env names are unchanged, and the one new env read is
     # LANGGRAPH_DEFAULT_RECURSION_LIMIT.
-    "langchain-core": "1.7.6",
-    "langgraph": "1.2.22",
+    # 2026-12-27 bump of #1893, installed old and new diffed: langchain-core 1.9.5 and
+    # langgraph 1.3.5 add no telemetry; langsmith 0.18.0 keeps the tracing precedence;
+    # nemoguardrails 0.25.0 adds a server metrics exporter that is off unless its own
+    # NEMO_GUARDRAILS_SERVER_METRICS_* names are set; huggingface-hub 2.8.0 also turns
+    # hf-xet telemetry off under the same opt-outs.
+    "langchain-core": "1.9.5",
+    "langgraph": "1.3.5",
     # 0.23.0 -> 0.24.0 re-verified 2026-08-27 against the installed 0.24.0
     # source: nemoguardrails/telemetry.py:372-374 still honors
     # NEMO_GUARDRAILS_NO_USAGE_STATS and DO_NOT_TRACK (1/true); the usage
     # stats sink is https://events.telemetry.data.nvidia.com/v1.1/events/json.
-    "nemoguardrails": "0.24.1",
+    "nemoguardrails": "0.25.0",
     # 6.0.1 -> 6.1.0 re-verified 2026-09-21 against the installed 6.1.0
     # source, not just the docs: zero matches for telemetry/analytics/
     # usage_stats/posthog/segment/mixpanel, and every hardcoded non-hub URL
@@ -175,7 +180,7 @@ LAST_VERIFIED_VENDOR_PINS = {
     # Category 5 therefore still holds -- all hub traffic flows through
     # huggingface-hub, which carries its own category-1 and category-3 rows.
     # 6.1.0 -> 6.2.0, 2026-12-27, wheels diffed: telemetry and offline names unchanged.
-    "sentence-transformers": "6.2.0",
+    "sentence-transformers": "6.3.0",
     # Not a pyproject direct pin -- lives in constraints.txt (a runtime
     # transitive of langchain-core). Tracked here because the whole 4-name LANGSMITH_/LANGCHAIN_
     # tracing block defends against exactly this package; verified 2026-08-15
@@ -193,7 +198,7 @@ LAST_VERIFIED_VENDOR_PINS = {
     # through to the legacy LANGSMITH_OTEL_ENABLED check (still honored via
     # the same get_env_var helper), and moot either way since tracing itself
     # stays off. All 5 scrubbed credential/destination names are untouched.
-    "langsmith": "0.14.11",
+    "langsmith": "0.18.0",
     # Direct pyproject pin since 2026-08-02 (retrieval/embeddings.py imports
     # it). 1.26.0 -> 1.32.0 re-verified 2026-09-28 against the v1.32.0 tag's
     # src/huggingface_hub/constants.py (the GitHub source, not an installed
@@ -206,12 +211,12 @@ LAST_VERIFIED_VENDOR_PINS = {
     # here) is likewise unchanged.
     # 1.32.0 -> 2.4.0, 2026-12-27, wheels diffed: the same names, and importing it
     # under the kill map still reports HF_HUB_DISABLE_TELEMETRY true.
-    "huggingface-hub": "2.4.0",
+    "huggingface-hub": "2.8.0",
     # Direct pyproject pin (floor for the ORT_DISABLE_TELEMETRY env control,
     # see the pyproject comment). 1.30.0 verified 2026-09-11 on the bump from
     # 1.29.0: disable_telemetry_events() still callable. Listed here so the
     # next bump WARNs instead of silently trusting a getattr-guarded API.
-    "onnxruntime": "1.31.0",
+    "onnxruntime": "1.32.0",
 }
 
 # Vendors whose INSTALLED version is worth printing for the live-search step.
@@ -279,7 +284,7 @@ INVENTORY: tuple[dict[str, object], ...] = (
                      "LANGSMITH_TRACING": "false", "LANGCHAIN_TRACING": "false",
                      "LANGSMITH_OTEL_ENABLED": "false"},
         "url": "https://docs.smith.langchain.com/observability/how_to_guides/trace_with_langchain",
-        "versions": "langchain-core==1.7.6, langgraph==1.2.22, langsmith==0.14.11",
+        "versions": "langchain-core==1.9.5, langgraph==1.3.5, langsmith==0.18.0",
         "enforcement": "env before import (get_env_var lru_cache latches); 5 credential/destination "
                        "names popped; upload attempted even with no API key, so the pop alone is not enough",
         "scope": "every graph invocation",
@@ -303,7 +308,7 @@ INVENTORY: tuple[dict[str, object], ...] = (
         "name": "langgraph-cli analytics", "category": 1,
         "controls": {"LANGGRAPH_CLI_NO_ANALYTICS": "1"},
         "url": "https://github.com/langchain-ai/langgraph/tree/main/libs/cli",
-        "versions": "langgraph==1.2.22 family", "enforcement": "env before any CLI use",
+        "versions": "langgraph==1.3.5 family", "enforcement": "env before any CLI use",
         "scope": "dev tooling only (no runtime path invokes the CLI)",
         "reviewed": "2026-08-15", "evidence": "belt-and-suspenders; runtime langgraph carries no own telemetry",
     },
@@ -360,8 +365,8 @@ INVENTORY: tuple[dict[str, object], ...] = (
         "controls": {"OTEL_SDK_DISABLED": "true", "OTEL_TRACES_EXPORTER": "none",
                      "OTEL_METRICS_EXPORTER": "none", "OTEL_LOGS_EXPORTER": "none"},
         "url": "https://opentelemetry.io/docs/languages/sdk-configuration/general/",
-        "versions": "transitive (chromadb); environment.yml pip: pins api==1.45.2, "
-                    "sdk==1.45.2, semantic-conventions==0.66b2, exporter-otlp-proto-grpc==1.45.1",
+        "versions": "transitive (chromadb); environment.yml pip: pins api==1.46.2, "
+                    "sdk==1.46.2, semantic-conventions==0.67b2, exporter-otlp-proto-grpc==1.46.2",
         "enforcement": "env before import; OTEL_CONFIG_FILE / OTEL_EXPERIMENTAL_CONFIG_FILE are REMOVED "
                        "outright because declarative configuration outranks these values",
         "scope": "any OTel-instrumented dependency", "reviewed": "2026-08-27",
@@ -477,7 +482,7 @@ INVENTORY: tuple[dict[str, object], ...] = (
     {
         "name": "postgres drivers (pgvector/psycopg)", "category": 3, "controls": {},
         "url": "docs/POSTGRES_BACKEND.md",
-        "versions": "postgres extra: psycopg==3.3.6 + psycopg-binary==3.3.6; pgvector extra: pgvector==0.5.1",
+        "versions": "postgres extra: psycopg==3.3.10 + psycopg-binary==3.3.10; pgvector extra: pgvector==0.5.1",
         "enforcement": "operator-configured database endpoints (the pgvector store and the Postgres "
                        "soul/auth/rate-limit backends); the mssql extra (pyodbc) was dropped with "
                        "agentic/sqlconnect in October 2026",
@@ -487,7 +492,7 @@ INVENTORY: tuple[dict[str, object], ...] = (
     {
         "name": "hf model bootstrap fetch", "category": 3, "controls": {},
         "url": "https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables",
-        "versions": "sentence-transformers==6.2.0 / huggingface-hub==2.4.0",
+        "versions": "sentence-transformers==6.3.0 / huggingface-hub==2.8.0",
         "enforcement": "one-time cache-miss download; HF_HUB_OFFLINE/TRANSFORMERS_OFFLINE stay CONDITIONAL "
                        "(set only once the model is confirmed cached -- retrieval/embeddings.py; the real "
                        "in-process gate is local_files_only). Never made unconditional",
@@ -532,7 +537,7 @@ INVENTORY: tuple[dict[str, object], ...] = (
                     "`rules test` and `rules check` -- never an HTTP sink or `ship`; Numbat's SECURITY.md: "
                     "no outbound request unless one of those is configured); cel-python==0.5.0 optional "
                     "extra, default-off, with its "
-                    "exclusive transitives google-re2==1.1.20251105 / jmespath==1.1.0 / lark==1.3.1 / "
+                    "exclusive transitives google-re2==1.1.20261208 / jmespath==1.1.0 / lark==1.3.1 / "
                     "pendulum==3.3.0 pinned in constraints.txt (issue #1458) -- a regex engine binding, a JSON "
                     "query library, a parser, and a datetime library: none imports socket/urllib/http "
                     "(checked 2026-09-26), so they add no egress to the default-off CEL monitor",
@@ -594,7 +599,7 @@ INVENTORY: tuple[dict[str, object], ...] = (
     {
         "name": "sentence-transformers/transformers/torch stack", "category": 5, "controls": {},
         "url": "https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables",
-        "versions": "sentence-transformers==6.2.0; torch==2.14.1+cpu; transformers==5.25.1 in constraints.txt and "
+        "versions": "sentence-transformers==6.3.0; torch==2.14.1+cpu; transformers==5.27.1 in constraints.txt and "
                     "environment.yml, still unbounded on the wheel surface (T13 info). It brings kernels "
                     "(+tomlkit): no telemetry, and it fetches kernel code from the Hub only when a model is "
                     "loaded with use_kernels, which CyClaw never does",
@@ -886,7 +891,7 @@ INVENTORY: tuple[dict[str, object], ...] = (
         "url": "pyproject.toml",
         "versions": "fastapi/starlette/uvicorn/httpx/pydantic (+pydantic-core/pydantic-settings)/numpy/nltk/"
                     "pyyaml/rank-bm25/pygments/websockets/tzdata/pillow==13.0.0/oauthlib==4.0.1 and the dev/test/build tools "
-                    "(pytest*/ruff/mypy/bandit/pip/python/packaging==26.3/setuptools==84.1.0; hatchling==1.32.4 is the "
+                    "(pytest*/ruff/mypy/bandit/pip/python/packaging==26.4/setuptools==84.2.1; hatchling==1.33.0 is the "
                     "[build-system] backend, swept from build-system.requires, never installed at "
                     "runtime). psycopg-binary and cel-python have their own rows above",
         "enforcement": "no telemetry/analytics mechanism in any of them; httpx is a transport whose egress "

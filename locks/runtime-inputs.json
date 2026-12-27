@@ -1,17 +1,17 @@
 {
   "version": 1,
   "inputs": {
-    "constraints.txt": "sha256:7e5d92cac4f22b9ce0d2668d7a97404408b8f7157aefef3d8fc83cf9386746ad",
-    "pyproject.toml": "sha256:fe6599c9729fc70d48a6cf03e5f74320e8c0946f5c96e9ae3eb865cf1bd07aee",
+    "constraints.txt": "sha256:31109f0c7bcfd6b6e78f04ec2c13e490bb6a788dc50f08a291ac13193e79cefd",
+    "pyproject.toml": "sha256:3c1d5d0f4c0cfb067cf2463262d0c18bc6cfa34ae5c7d4ddb87399dde8a47ae2",
     "requirements-torch.txt": "sha256:87a2b9620b83d20099c7226b30cb286fa4ce8574f9f2515c72716248bf4903a0",
-    "requirements.txt": "sha256:e3192d25a582f3b8e8fc4810f878f68a6f49e7bce3f4d7845648dccd05b97027",
+    "requirements.txt": "sha256:b6fd349f3fc9a551b842c9fd10205a9d5a449cb23c618d046c26cfa1d8489e1a",
     "scripts/check_lock_contract.py": "sha256:f52e76f7840ca78f4d98f84fcb7870ac025a29e71ad2fc4bf7563d8ce4676175",
     "scripts/refresh-runtime-lock.sh": "sha256:d13427d2ca065ca12f24457b1f9aa6c369e298f165904185e7a81260d82182db"
   },
   "outputs": {
-    "requirements-lock-linux.txt": "sha256:72fa5030fcb1b6a7729ce48d10cb1fa1cbe0cae801e520ac33acb46a24c0bc69",
-    "requirements-lock-macos.txt": "sha256:72fa5030fcb1b6a7729ce48d10cb1fa1cbe0cae801e520ac33acb46a24c0bc69",
-    "requirements-lock-windows.txt": "sha256:13510dd3696d042a4ef77c2950e1825b88cde3a44bc2ea1b1f9d0d1983540bef",
+    "requirements-lock-linux.txt": "sha256:bdfaa6100132e36021fc466ac332729876fff170cd8fa22828dca61e939897f0",
+    "requirements-lock-macos.txt": "sha256:bdfaa6100132e36021fc466ac332729876fff170cd8fa22828dca61e939897f0",
+    "requirements-lock-windows.txt": "sha256:737d273c5974d35024a36f75bd3e6d0f1ea9b8074d6c25c05dbb3167f8f22f0d",
     "requirements-torch-lock-linux.txt": "sha256:334327ada38d02602f0d8b82007c1500d6311874bd6e7dd58f9cf047216111bd",
     "requirements-torch-lock-macos.txt": "sha256:36b27e981af4219a31f2f81a0de0508808d995dd1071f827fc3714354aff46df",
     "requirements-torch-lock-windows.txt": "sha256:334327ada38d02602f0d8b82007c1500d6311874bd6e7dd58f9cf047216111bd"

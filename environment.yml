@@ -22,11 +22,11 @@ dependencies:
   # unpinned resolve here can silently drift from the pip path (e.g. numpy
   # floating to 2.x, which breaks chromadb/onnxruntime per CLAUDE.md).
   #
-  - uvicorn=0.54.0
+  - uvicorn=0.58.0
   - pydantic=2.14.3
-  - pyyaml=6.0.3
-  - httpx=0.28.1
-  - langchain-core=1.7.6
+  - pyyaml=6.0.5
+  - httpx=0.29.0
+  - langchain-core=1.9.5
   # Security floor that constraints.txt pins exactly (PYSEC-2026-4320,
   # CVE-2026-114603). certifi is conda-owned on this lane (httpx pulls it),
   # so a pip: override would fight the conda solve. A floor, not an exact
@@ -36,10 +36,10 @@ dependencies:
   # opentelemetry-sdk 1.45.1.*, which requires api 1.45.1, and that channel
   # has no exporter 1.45.2 (noarch repodata, 2026-11-14). The pins live in
   # the pip: list below so they match constraints.txt / the hashed locks.
-  - certifi>=2026.10.19
-  - sentence-transformers=6.2.0
+  - certifi>=2026.11.20
+  - sentence-transformers=6.3.0
   # CVE-2026-145808 fix; match constraints.txt.
-  - transformers=5.25.1
+  - transformers=5.27.1
   # sentence-transformers depends on pillow with no cap. 13.0.0 is the
   # PYSEC-2026-4327 / PYSEC-2026-4332 fix; match constraints.txt.
   - pillow=13.0.0
@@ -48,26 +48,26 @@ dependencies:
   # platforms (release metadata checked 2026-10-23), closing the old <82 cap.
   - pytorch=2.14.1=cpu*
   # Match constraints.txt; PYSEC-2026-3447 is fixed from 83.0.0.
-  - setuptools=84.1.0
-  - huggingface_hub=2.4.0
+  - setuptools=84.2.1
+  - huggingface_hub=2.8.0
   - numpy=1.26.4
   - nltk=3.10.4
-  # PyPI package name is tzdata==2026.5 (requirements.txt / pyproject / constraints).
+  # PyPI package name is tzdata==2026.6 (requirements.txt / pyproject / constraints).
   # conda-forge splits this: `tzdata` is the OS IANA database (2025b / 2026c),
   # `python-tzdata` is the PEP 615 fallback wheel used by zoneinfo on hosts
   # without a system tzdb (Windows). Do not pin tzdata=2026.2 here — that
   # version does not exist on conda-forge and reds CyClaw Conda CI.
-  - python-tzdata=2026.2
+  - python-tzdata=2026.6
   # Test & Dev tooling — pinned to match pyproject.toml's test/dev extras
-  - pytest=9.1.1
+  - pytest=9.2.0
   # pytest>=8.2 requires pygments>=2.7.2 (same rationale as
   # requirements-test.txt / pyproject.toml's pygments==2.21.0 pin): an
   # unconstrained resolve can float the loose range down to a vulnerable
   # 2.9.0 (PYSEC-2023-117 / PYSEC-2026-2987). This conda lane pulled pytest
   # with no matching pygments pin of its own until now.
   - pygments=2.21.0
-  - ruff=0.17.1
-  - mypy=2.4.0
+  - ruff=0.17.8
+  - mypy=2.5.0
   - bandit=1.9.4
   - pytest-cov=7.1.0
   - pip:
@@ -75,27 +75,26 @@ dependencies:
       # Same version as the conda pin above (kubernetes 37.0.2 requires >=2.14.2).
       - pydantic==2.14.3
       # CVE-2026-126360 fix. Same versions as the hashed runtime locks:
-      # api 1.45.2, sdk 1.45.2, semantic conventions 0.66b2, exporter 1.45.1
-      # (PyPI exporter 1.45.1 accepts sdk~=1.45.1). Not conda packages: a
-      # conda exporter at >=1.42 cannot solve next to api 1.45.2.
-      - opentelemetry-api==1.45.2
-      - opentelemetry-sdk==1.45.2
-      - opentelemetry-semantic-conventions==0.66b2
-      - opentelemetry-exporter-otlp-proto-grpc==1.45.1
+      # api, sdk and exporter 1.46.2, semantic conventions 0.67b2. Not conda
+      # packages: a conda exporter at >=1.42 did not solve next to api 1.45.2.
+      - opentelemetry-api==1.46.2
+      - opentelemetry-sdk==1.46.2
+      - opentelemetry-semantic-conventions==0.67b2
+      - opentelemetry-exporter-otlp-proto-grpc==1.46.2
       # conda-forge Chroma pins an older FastAPI. Install this trio from PyPI
       # so normal CyClaw package metadata and pip check agree on all platforms.
       - chromadb==1.5.9
-      - fastapi==0.162.2
-      - starlette==1.8.0
-      - nemoguardrails==0.24.1
+      - fastapi==0.168.3
+      - starlette==1.11.2
+      - nemoguardrails==0.25.0
       # conda-forge fastembed stops at 0.7.4 (checked 2026-10-29). 0.10.0
       # is the first that allows huggingface-hub 2.x. Match constraints.txt.
       - fastembed==0.10.0
-      - langgraph==1.2.22
+      - langgraph==1.3.5
       - rank-bm25==0.2.2
-      - websockets==15.0.1
+      - websockets==17.4
       # Telemetry-control floor from the pip path (pyproject.toml/constraints.txt).
-      - onnxruntime==1.31.0
+      - onnxruntime==1.32.0
       # Security floor from constraints.txt (CVE-2026-111063/-111064,
       # GHSA-2g87-pp6c-29x5). Only pip packages (nemoguardrails) pull aiohttp
       # here, so the exact pin rides this sublist and dep-guard D9 checks it.
