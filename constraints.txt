@@ -12,16 +12,14 @@
 # result. Current state: direct pins aligned with v1.9.0.
 
 # CRITICAL: pydantic family must stay synchronized or pip resolver explodes
-# pydantic 2.13.5 hard-pins pydantic-core==2.46.5 (exact ==, not a range), and
-# 2.13.5 is the latest pydantic on PyPI. pydantic-core publishes AHEAD of its
-# parent -- 2.49.0 is its latest as of 2026-09-11 -- and no pydantic release
-# pairs with it yet, so PyPI's "newer pydantic-core" is never a bump candidate
-# on its own: bumping pydantic-core alone makes `pip install -c constraints.txt`
+# pydantic 2.14.3 hard-pins pydantic-core==2.50.4 (exact ==, not a range).
+# pydantic-core publishes AHEAD of its parent, so PyPI's "newer pydantic-core"
+# is never a bump candidate on its own: bumping pydantic-core alone makes `pip install -c constraints.txt`
 # unresolvable. Keep these two in lock-step; only bump pydantic-core together
 # with a compatible pydantic bump, and move dep-guard's _PYDANTIC_LOCKSTEP in
 # the same commit.
-pydantic==2.13.5
-pydantic-core==2.46.5
+pydantic==2.14.3
+pydantic-core==2.50.4
 # Not imported directly anywhere in CyClaw's own source and not in pyproject.toml's
 # [project.dependencies] -- but it IS a real, unconditional (non-extra) transitive
 # of chromadb==1.5.9 (`pydantic-settings>=2.0` in chromadb's own requires_dist), so
@@ -29,11 +27,11 @@ pydantic-core==2.46.5
 # removing it lets the resolver pick any pydantic-settings satisfying chromadb's
 # loose >=2.0 floor, which is exactly the reproducibility gap constraints.txt exists
 # to close. Kept lock-step-compatible with the pydantic pair above (requires
-# pydantic>=2.7.0; pinned pydantic==2.13.5 satisfies that).
+# pydantic>=2.7.0; pinned pydantic==2.14.3 satisfies that).
 pydantic-settings==2.16.0
 
 # Direct dependencies from pyproject.toml -- versions MUST match; Torch adds the +cpu build tag.
-fastapi==0.143.3
+fastapi==0.162.2
 # Constraints pin versions only; the `[standard]` extra stays in requirements.txt.
 # pip >= 26.1.2 rejects extras in a -c constraints file ("Constraints cannot have
 # extras"), which broke the verify-install gate. See pypa/pip#8210.
@@ -55,10 +53,14 @@ oauthlib==4.0.1
 # langgraph-sdk imports websockets.asyncio at graph import time; keep this direct
 # so legacy/no-deps paths cannot strand the app on websockets 12.x.
 websockets==15.0.1
-langgraph==1.2.15
-langchain-core==1.6.12
+langgraph==1.2.22
+langchain-core==1.7.6
 chromadb==1.5.9  # CVE-2026-45829 (Critical pre-auth RCE; risk accepted ONLY for local/offline air-gapped PersistentClient embedded mode). See SECURITY.md + pip-audit.
-sentence-transformers==6.1.0
+sentence-transformers==6.2.0
+# Transitive of sentence-transformers, pinned for CVE-2026-145808 (fixed in
+# 5.25.0). It requires huggingface-hub>=2.4.0, which sentence-transformers
+# allows from 6.2.0 and fastembed from 0.10.0: move the four together.
+transformers==5.25.1
 # Transitive of chromadb (which asks only for onnxruntime>=1.14.1) and of
 # fastembed in the base NeMo dependency. Bounded here rather than left to the
 # resolver because CyClaw's ONNX telemetry control is version-gated:
@@ -88,7 +90,7 @@ onnxruntime==1.31.0
 # Direct imports (retrieval/embeddings.py; gate.py), promoted
 # from implicit sentence-transformers/fastapi transitives to explicit pins --
 # see pyproject.toml [project.dependencies] for why.
-huggingface-hub==1.32.0
+huggingface-hub==2.4.0
 starlette==1.8.0
 rank-bm25==0.2.2
 numpy==1.26.4
@@ -135,8 +137,13 @@ nemoguardrails==0.24.1
 # NeMo's fastembed 0.9.0 cap was pillow<13, so the runtime stayed on 12.3.0.
 # 0.9.1 allows pillow<14 on Python 3.12. pillow 13.0.0 is the OSV fixed
 # version for PYSEC-2026-4327 and PYSEC-2026-4332. Both are transitives.
-fastembed==0.9.1
+# 0.10.0 is the first release that allows huggingface-hub 2.x.
+fastembed==0.10.0
 pillow==13.0.0
+# Transitive of huggingface-hub and torch, pinned for the 30 advisories fixed
+# in 4.3.0 (CVE-2026-144333 ... -144405, 5 medium and 25 low; #1776). 4.3.3 is
+# the newest 4.3.x, the pick recorded in #1776. Nothing first-party imports it.
+filelock==4.3.3
 
 # Optional CEL sanitizer backend for Numbat monitor-only rules (pyproject extra:
 # numbat-cel). Default-off; only installed when the operator opts into CEL rules.

@@ -1,0 +1,138 @@
+# ==============================================================================
+# CyClaw — E2E on the operator's own MacBook Pro
+#
+# native-e2e-hosted.yml proves the install on clean GitHub machines with a mock
+# model. This one runs the installed app on the real Mac against its real
+# Ollama, which no hosted runner has. Not a required check.
+#
+# HOW TO RUN IT: do not press "Run workflow". On the Mac, double-click
+# start-cyclaw-runner.command (macos/README.md, "Run the e2e on your own
+# Mac"). It registers a one-job runner under a random label, dispatches this
+# workflow for that label, and unregisters afterwards. The Mac is never a
+# runner at any other time.
+#
+# WHAT IT MUST NOT TOUCH on a Mac somebody uses:
+#   - ~/.CyClaw, ~/CyClaw-FS and the shell rc files: HOME is a throwaway
+#     folder for every step, deleted at the end.
+#   - the Keychain: the API key is generated for one step and never stored.
+#   - a running CyClaw or Ollama: the gateway uses port 18787, and the mock
+#     model uses 21434.
+#   - LaunchAgents and port 8787: macos/uninstall-cyclaw.sh unloads and frees
+#     those, so it is never called here. The hosted workflow covers uninstall.
+#
+# SECURITY: this repository is public, so its run logs are too (they show the
+# Mac's user name in paths). `pull_request` runs go to a GitHub-hosted
+# macos-latest, never to the Mac: they exist to test these steps when they
+# change. The Mac itself refuses any job but the one it dispatched; see the
+# header of macos/github-runner/start-cyclaw-runner.sh.
+# ==============================================================================
+
+name: E2E - MacBook Pro
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('E2E - MacBook Pro ({0})', inputs.model) || 'E2E - MacBook Pro (steps check, hosted)' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner_label:
+        description: Set by start-cyclaw-runner.sh on the Mac. Do not start this by hand.
+        type: string
+        required: true
+      model:
+        description: The Mac's own Ollama, or the test model server
+        type: choice
+        options: [ollama, mock]
+        default: ollama
+  pull_request:
+    paths:
+      - '.github/workflows/macbook-e2e.yml'
+      - 'macos/github-runner/**'
+      - 'macos/install-cyclaw.sh'
+      - 'tests/native_e2e_hosted.py'
+
+permissions: {}
+
+# One Mac, one run. A newer start replaces a run whose window was closed.
+concurrency:
+  group: macbook-e2e-${{ github.event_name }}-${{ github.head_ref }}
+  cancel-in-progress: true
+
+env:
+  PIP_DEFAULT_TIMEOUT: "60"
+  PIP_RETRIES: "10"
+  GROK_API_KEY: dummy
+  MODEL: ${{ inputs.model || 'mock' }}
+
+jobs:
+  e2e:
+    name: installed app, ${{ inputs.model || 'mock' }} model
+    runs-on: ${{ inputs.runner_label || 'macos-latest' }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Use a throwaway home folder
+        run: |
+          set -euo pipefail
+          test "$(id -u)" != 0
+          test "$(uname -sm)" = "Darwin arm64"
+          rm -rf "$RUNNER_TEMP/cyclaw-e2e-home"
+          mkdir -p "$RUNNER_TEMP/cyclaw-e2e-home"
+          {
+            echo "HOME=$RUNNER_TEMP/cyclaw-e2e-home"
+            # Kept between runs, so torch is not downloaded every time.
+            echo "PIP_CACHE_DIR=$RUNNER_TOOL_CACHE/cyclaw-pip"
+          } >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The Mac uses its own python3.12, which the start script checked for.
+      - name: Setup Python 3.12 (hosted machine only)
+        if: runner.environment == 'github-hosted'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Prepare the checkout
+        run: |
+          set -euo pipefail
+          mkdir -p data/personality index logs
+          echo '# Soul' > data/personality/soul.md
+          if [ "$MODEL" = mock ]; then
+            # Off Ollama's port, so a running Ollama is neither used nor blocked.
+            sed -i '' 's#http://127.0.0.1:11434/v1#http://127.0.0.1:21434/v1#' config.yaml
+            test "$(grep -c '127.0.0.1:21434/v1' config.yaml)" = 2
+          fi
+
+      - name: Install CyClaw into the throwaway home
+        run: |
+          set -euo pipefail
+          bash macos/install-cyclaw.sh --repo-path "$GITHUB_WORKSPACE" --no-profile-edit --no-path-edit < /dev/null
+          "$HOME/.CyClaw/venv/bin/python" -c 'import fastapi, uvicorn, torch, chromadb, sentence_transformers'
+
+      - name: Drive the installed app
+        run: |
+          set -euo pipefail
+          CYCLAW_API_KEY="$(openssl rand -hex 20)"
+          echo "::add-mask::$CYCLAW_API_KEY"
+          export CYCLAW_API_KEY
+          args=(--mock-port 21434)
+          if [ "$MODEL" = ollama ]; then
+            args=(--live-ollama)
+          fi
+          "$HOME/.CyClaw/venv/bin/python" tests/native_e2e_hosted.py \
+            --expect-venv "$HOME/.CyClaw/venv" \
+            --smoke macos \
+            --fs-root "$HOME/CyClaw-FS" \
+            --fs-denied /etc \
+            --gateway-port 18787 \
+            --runtime-dir "$RUNNER_TEMP/cyclaw-e2e-home/run" \
+            "${args[@]}"
+
+      - name: Delete the throwaway home
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/cyclaw-e2e-home"

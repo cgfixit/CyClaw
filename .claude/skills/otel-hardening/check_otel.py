@@ -147,8 +147,12 @@ LAST_VERIFIED_VENDOR_PINS = {
     # "langgraph-cli analytics" inventory row's own note.
     # langchain itself left the manifests with the agentic-deepagents extra
     # (October 2026); langchain-core, a base dependency, is what stays.
-    "langchain-core": "1.6.12",
-    "langgraph": "1.2.15",
+    # 2026-12-27, wheels diffed old -> new: langchain-core 1.6.12 -> 1.7.6 and
+    # langgraph 1.2.15 -> 1.2.22 still have zero hits for the same terms; the
+    # tracing env names are unchanged, and the one new env read is
+    # LANGGRAPH_DEFAULT_RECURSION_LIMIT.
+    "langchain-core": "1.7.6",
+    "langgraph": "1.2.22",
     # 0.23.0 -> 0.24.0 re-verified 2026-08-27 against the installed 0.24.0
     # source: nemoguardrails/telemetry.py:372-374 still honors
     # NEMO_GUARDRAILS_NO_USAGE_STATS and DO_NOT_TRACK (1/true); the usage
@@ -170,7 +174,8 @@ LAST_VERIFIED_VENDOR_PINS = {
     # LOCAL_RANK and the CODECARBON_LOG_LEVEL guard are otherwise unchanged.
     # Category 5 therefore still holds -- all hub traffic flows through
     # huggingface-hub, which carries its own category-1 and category-3 rows.
-    "sentence-transformers": "6.1.0",
+    # 6.1.0 -> 6.2.0, 2026-12-27, wheels diffed: telemetry and offline names unchanged.
+    "sentence-transformers": "6.2.0",
     # Not a pyproject direct pin -- lives in constraints.txt (a runtime
     # transitive of langchain-core). Tracked here because the whole 4-name LANGSMITH_/LANGCHAIN_
     # tracing block defends against exactly this package; verified 2026-08-15
@@ -199,7 +204,9 @@ LAST_VERIFIED_VENDOR_PINS = {
     # both the category-1 ping control and the conditional offline pair keep
     # their names and value semantics. HF_HUB_DISABLE_UPDATE_CHECK (shell-only
     # here) is likewise unchanged.
-    "huggingface-hub": "1.32.0",
+    # 1.32.0 -> 2.4.0, 2026-12-27, wheels diffed: the same names, and importing it
+    # under the kill map still reports HF_HUB_DISABLE_TELEMETRY true.
+    "huggingface-hub": "2.4.0",
     # Direct pyproject pin (floor for the ORT_DISABLE_TELEMETRY env control,
     # see the pyproject comment). 1.30.0 verified 2026-09-11 on the bump from
     # 1.29.0: disable_telemetry_events() still callable. Listed here so the
@@ -272,7 +279,7 @@ INVENTORY: tuple[dict[str, object], ...] = (
                      "LANGSMITH_TRACING": "false", "LANGCHAIN_TRACING": "false",
                      "LANGSMITH_OTEL_ENABLED": "false"},
         "url": "https://docs.smith.langchain.com/observability/how_to_guides/trace_with_langchain",
-        "versions": "langchain-core==1.6.12, langgraph==1.2.15, langsmith==0.14.11",
+        "versions": "langchain-core==1.7.6, langgraph==1.2.22, langsmith==0.14.11",
         "enforcement": "env before import (get_env_var lru_cache latches); 5 credential/destination "
                        "names popped; upload attempted even with no API key, so the pop alone is not enough",
         "scope": "every graph invocation",
@@ -296,7 +303,7 @@ INVENTORY: tuple[dict[str, object], ...] = (
         "name": "langgraph-cli analytics", "category": 1,
         "controls": {"LANGGRAPH_CLI_NO_ANALYTICS": "1"},
         "url": "https://github.com/langchain-ai/langgraph/tree/main/libs/cli",
-        "versions": "langgraph==1.2.15 family", "enforcement": "env before any CLI use",
+        "versions": "langgraph==1.2.22 family", "enforcement": "env before any CLI use",
         "scope": "dev tooling only (no runtime path invokes the CLI)",
         "reviewed": "2026-08-15", "evidence": "belt-and-suspenders; runtime langgraph carries no own telemetry",
     },
@@ -480,7 +487,7 @@ INVENTORY: tuple[dict[str, object], ...] = (
     {
         "name": "hf model bootstrap fetch", "category": 3, "controls": {},
         "url": "https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables",
-        "versions": "sentence-transformers==6.1.0 / huggingface-hub==1.32.0",
+        "versions": "sentence-transformers==6.2.0 / huggingface-hub==2.4.0",
         "enforcement": "one-time cache-miss download; HF_HUB_OFFLINE/TRANSFORMERS_OFFLINE stay CONDITIONAL "
                        "(set only once the model is confirmed cached -- retrieval/embeddings.py; the real "
                        "in-process gate is local_files_only). Never made unconditional",
@@ -558,14 +565,15 @@ INVENTORY: tuple[dict[str, object], ...] = (
     {
         "name": "fastembed", "category": 5, "controls": {},
         "url": "https://github.com/qdrant/fastembed",
-        "versions": "transitive of nemoguardrails; pinned fastembed==0.9.1 in constraints.txt and "
+        "versions": "transitive of nemoguardrails; pinned fastembed==0.10.0 in constraints.txt and "
                     "environment.yml. The wheel metadata (pyproject.toml) still leaves it unbounded, "
                     "which is the T13 info, not a missing classification",
         "enforcement": "no telemetry mechanism found; its documented first-use remote-CDN model fetch is "
                        "functional egress under the base guardrails dependency, not telemetry. "
                        "Do not invent a control",
-        "scope": "live NeMo only", "reviewed": "2026-10-29",
-        "evidence": "negative finding; ONNX sessions it builds are covered by the onnxruntime row",
+        "scope": "live NeMo only", "reviewed": "2026-12-27",
+        "evidence": "negative finding; 0.10.0 itself sets ORT_DISABLE_TELEMETRY and calls "
+                    "disable_telemetry_events(); ONNX sessions it builds are covered by the onnxruntime row",
     },
     {
         "name": "git", "category": 5, "controls": {},
@@ -586,12 +594,13 @@ INVENTORY: tuple[dict[str, object], ...] = (
     {
         "name": "sentence-transformers/transformers/torch stack", "category": 5, "controls": {},
         "url": "https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables",
-        "versions": "sentence-transformers==6.1.0; torch==2.14.1+cpu; transformers unbounded transitive on "
-                    "the wheel surface (locks/requirements-lock-*.txt hash-pin it at 5.18.0 for the "
-                    "documented install path, which is why T13 still reports it as a standing finding)",
+        "versions": "sentence-transformers==6.2.0; torch==2.14.1+cpu; transformers==5.25.1 in constraints.txt and "
+                    "environment.yml, still unbounded on the wheel surface (T13 info). It brings kernels "
+                    "(+tomlkit): no telemetry, and it fetches kernel code from the Hub only when a model is "
+                    "loaded with use_kernels, which CyClaw never does",
         "enforcement": "no own telemetry mechanism; all hub traffic flows through huggingface-hub (its "
                        "category-1 ping row + category-3 bootstrap row)", "scope": "embeddings",
-        "reviewed": "2026-09-21",
+        "reviewed": "2026-12-27",
         "evidence": "negative finding; torch OSS wheels carry no telemetry. Re-checked on the "
                     "sentence-transformers 6.0.1 -> 6.1.0 bump: the only new surface is a "
                     "TRACKIO_PROJECT env default alongside the existing WANDB_PROJECT one, both gated "
@@ -676,9 +685,11 @@ INVENTORY: tuple[dict[str, object], ...] = (
     {
         "name": "uv (lock refresh + cloud venv driver)", "category": 3, "controls": {},
         "url": "https://github.com/astral-sh/uv/blob/main/crates/uv-static/src/env_vars.rs",
-        "versions": "external binary, never pinned by the repo: scripts/refresh-runtime-lock.sh and "
-                    "scripts/refresh-ci-locks.sh (operator-run, arm64 macOS only, `uv pip compile` into a "
-                    "staged lock dir) and .claude/skills/cyclaw-gotchas/driver.sh (cloud sandbox venv, "
+        "versions": "external binary, pinned in one place only: scripts/refresh-runtime-lock.sh and "
+                    "scripts/refresh-ci-locks.sh (arm64 macOS only, `uv pip compile` into a staged lock "
+                    "dir; run by the operator with their own uv, or by .github/workflows/refresh-locks.yml "
+                    "on the hosted runner with uv==0.13.17 installed by wheel hash, added 2026-12-26) "
+                    "and .claude/skills/cyclaw-gotchas/driver.sh (cloud sandbox venv, "
                     "`uv pip install` when uv is on PATH, pip otherwise). The Dockerfile's uv stage was "
                     "removed 2026-09-11 and has not returned; no runtime code path spawns uv. The lock "
                     "scripts' UV_BIN (like their PYTHON_BIN) is the operator's path to their own uv install, "
@@ -991,6 +1002,9 @@ INVENTORY_ALIASES: dict[str, str] = {
     "aiohttp": "core web/runtime libs",  # transitive HTTP client (nemoguardrails, chromadb)
     "pillow": "core web/runtime libs",  # local image codec (fastembed, sentence-transformers); no telemetry
     "certifi": "core web/runtime libs",  # local CA bundle (httpx/requests), no telemetry
+    # File locks (huggingface_hub, torch), no telemetry. 4.3.3 source read 2026-12-27: no
+    # HTTP client or URL; its one `socket` use is gethostname(), written into lock files.
+    "filelock": "core web/runtime libs",
     "oauthlib": "core web/runtime libs",  # local OAuth signing/validation (requests-oauthlib); no transport
     "pydantic": "core web/runtime libs", "numpy": "core web/runtime libs",
     "nltk": "core web/runtime libs", "pyyaml": "core web/runtime libs",

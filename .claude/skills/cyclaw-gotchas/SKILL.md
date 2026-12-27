@@ -176,6 +176,20 @@ expire it.
   transient outage. `curl -sS "$HTTPS_PROXY/__agentproxy/status"` lists the
   denied hosts under `recentRelayFailures`. Report them as "unverified in this
   sandbox", never as a CyClaw defect.
+- **The denied-host list differs per environment; `inventory` is the
+  authority.** On 2026-12-26 `download.pytorch.org` and `huggingface.co` both
+  answered 200 from a cloud session and `api.osv.dev` was the denied host.
+  PyPI's per-release JSON (`/pypi/<package>/<version>/json`) carries the same
+  OSV advisory records, so an advisory check does not need OSV itself.
+- **A real `docker build` works here once you start the daemon.** The image
+  has `dockerd` but nothing runs it. On 2026-12-26 this was enough:
+  `dockerd --storage-driver=vfs --iptables=false --ip6tables=false --bridge=none --data-root <scratch>/data`,
+  then `docker build --network=host` and `docker run --network host` (or
+  `none`). `pip` inside the build does not trust the session proxy's CA: build
+  from a scratch copy of the context that copies `/root/.ccr/ca-bundle.crt`
+  over the builder's `/etc/ssl/certs/ca-certificates.crt` and sets
+  `HTTPS_PROXY` and `PIP_CERT`; never commit those lines. The built image is
+  1.87 GB. Stop the daemon by its pid when done.
 
 ### Runtime behaviour that looks like a bug
 
@@ -196,6 +210,17 @@ expire it.
   advisory API), so read the failing job's log for the advisory id and let CI
   confirm. Do not add a `zizmor: ignore` for a high finding without the
   owner's say-so.
+- **`docker-build` or the Trivy image job red with `E: Version '…' was not
+  found` is a superseded apt pin, not a finding.** The `Dockerfile` runtime
+  stage pins exact `trixie-security` versions and Debian deletes a version
+  when it publishes the next. DSA-6714-1 did that to shadow between
+  2026-12-15 and 2026-12-16 and no image built until 2026-12-26; the scheduled
+  Trivy scan then fails on `Path does not exist: trivy-image-results.sarif`,
+  so the image findings on GitHub go stale too. Fix: re-pin both `FROM`
+  digests to the current tag and move the pins with them. Read the new base's
+  versions from its layers (`var/lib/dpkg/status`) or from
+  `security.debian.org`'s `trixie-security` `Packages.xz`; do not guess them.
+  Evidence: `docs/audits/2026-12-26-security-alert-resync.md`.
 - **A lone `subprocess.TimeoutExpired` on the Windows leg is a runner stall
   until proven otherwise.** On 2026-10-30, `ci.yml` run 41065100100 on main
   (#1787, an installer/docs change) failed one test,
@@ -259,6 +284,21 @@ expire it.
 - **Reply on the thread, then resolve it, on PRs you opened.** The reply needs
   the Claude Code attribution footer. Leave a thread open only while a
   question to the reviewer is pending. Check merged PRs for threads left open.
+- **A Dependabot security PR that edits `locks/` is a lead, and its version
+  pick can be uninstallable.** Security updates ignore the `locks/**`
+  exclusion in `.github/dependabot.yml`, so the PR hand-edits hashed locks and
+  fails the lock contract. #1889 (2026-12-22) also failed `pip install`:
+  `transformers` 5.25.0 requires `huggingface-hub>=2.4.0`, and the pinned
+  `sentence-transformers`, `fastembed` and hub all exclude 2.x. Before calling
+  a transitive bump "lock-only", resolve it: run the `uv pip compile` call
+  from `scripts/refresh-runtime-lock.sh` into a scratch directory seeded with
+  the tracked lock (a no-change control reproduced the Linux lock
+  byte-for-byte) and diff the pins. Never copy that output into `locks/`:
+  regeneration belongs to an arm64 macOS host, which is the operator's Mac or
+  the hosted runner in `.github/workflows/refresh-locks.yml`. That job
+  attaches a `refreshed-locks` artifact to any PR that changes a lock input;
+  `gh api repos/<owner>/<repo>/actions/artifacts/<id>/zip` downloads it from a
+  cloud session (`locks/README.md`, "Regenerating without a Mac").
 - **Bot review triggers:** the owner comments `@codex review` to start a
   Codex pass; `@codex apply fixes` hands the fix to Codex; `@copilot resolve
   the merge conflicts ...` with explicit write permission is how conflicts on

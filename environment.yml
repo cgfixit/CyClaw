@@ -23,10 +23,10 @@ dependencies:
   # floating to 2.x, which breaks chromadb/onnxruntime per CLAUDE.md).
   #
   - uvicorn=0.54.0
-  - pydantic=2.13.5
+  - pydantic=2.14.3
   - pyyaml=6.0.3
   - httpx=0.28.1
-  - langchain-core=1.6.12
+  - langchain-core=1.7.6
   # Security floor that constraints.txt pins exactly (PYSEC-2026-4320,
   # CVE-2026-114603). certifi is conda-owned on this lane (httpx pulls it),
   # so a pip: override would fight the conda solve. A floor, not an exact
@@ -37,7 +37,9 @@ dependencies:
   # has no exporter 1.45.2 (noarch repodata, 2026-11-14). The pins live in
   # the pip: list below so they match constraints.txt / the hashed locks.
   - certifi>=2026.10.19
-  - sentence-transformers=6.1.0
+  - sentence-transformers=6.2.0
+  # CVE-2026-145808 fix; match constraints.txt.
+  - transformers=5.25.1
   # sentence-transformers depends on pillow with no cap. 13.0.0 is the
   # PYSEC-2026-4327 / PYSEC-2026-4332 fix; match constraints.txt.
   - pillow=13.0.0
@@ -47,7 +49,7 @@ dependencies:
   - pytorch=2.14.1=cpu*
   # Match constraints.txt; PYSEC-2026-3447 is fixed from 83.0.0.
   - setuptools=84.1.0
-  - huggingface_hub=1.32.0
+  - huggingface_hub=2.4.0
   - numpy=1.26.4
   - nltk=3.10.4
   # PyPI package name is tzdata==2026.5 (requirements.txt / pyproject / constraints).
@@ -70,8 +72,8 @@ dependencies:
   - pytest-cov=7.1.0
   - pip:
       # Pip transitives must not replace the conda-owned Pydantic pair.
-      # kubernetes 37.0.2 requires >=2.14.2; retain the existing 2.13.5 contract.
-      - pydantic==2.13.5
+      # Same version as the conda pin above (kubernetes 37.0.2 requires >=2.14.2).
+      - pydantic==2.14.3
       # CVE-2026-126360 fix. Same versions as the hashed runtime locks:
       # api 1.45.2, sdk 1.45.2, semantic conventions 0.66b2, exporter 1.45.1
       # (PyPI exporter 1.45.1 accepts sdk~=1.45.1). Not conda packages: a
@@ -83,13 +85,13 @@ dependencies:
       # conda-forge Chroma pins an older FastAPI. Install this trio from PyPI
       # so normal CyClaw package metadata and pip check agree on all platforms.
       - chromadb==1.5.9
-      - fastapi==0.143.3
+      - fastapi==0.162.2
       - starlette==1.8.0
       - nemoguardrails==0.24.1
-      # conda-forge fastembed stops at 0.7.4 (checked 2026-10-29). 0.9.1 is
-      # the release that allows pillow 13. Match constraints.txt.
-      - fastembed==0.9.1
-      - langgraph==1.2.15
+      # conda-forge fastembed stops at 0.7.4 (checked 2026-10-29). 0.10.0
+      # is the first that allows huggingface-hub 2.x. Match constraints.txt.
+      - fastembed==0.10.0
+      - langgraph==1.2.22
       - rank-bm25==0.2.2
       - websockets==15.0.1
       # Telemetry-control floor from the pip path (pyproject.toml/constraints.txt).

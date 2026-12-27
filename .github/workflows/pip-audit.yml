@@ -239,10 +239,19 @@ jobs:
           "$RUNNER_TEMP/audit-venv/bin/pip" install --require-hashes -r locks/requirements-lock-linux.txt
           "$RUNNER_TEMP/audit-venv/bin/pip" install --require-hashes -r locks/requirements-test-lock-linux.txt
 
-      - name: Run pip-audit (ignore only mitigated chromadb advisories)
+      - name: Run pip-audit (ignore only the accepted advisories)
         run: |
+          # orjson 3.13.0 and pillow 13.0.0 have no fixed release. The owner
+          # accepted these five until 2027-02-01 (SECURITY.md, #1887); from that
+          # date this step reports them again without anyone editing it.
+          dated=()
+          if [[ "$(date -u +%F)" < "2027-02-01" ]]; then
+            for cve in CVE-2026-111182 CVE-2026-111186 CVE-2026-111189 CVE-2026-120506 CVE-2026-137940; do
+              dated+=(--ignore-vuln "$cve")
+            done
+          fi
           AUDIT_PATH="$("$RUNNER_TEMP/audit-venv/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
-          pip-audit --path "$AUDIT_PATH" --ignore-vuln CVE-2026-45829 --ignore-vuln CVE-2026-45830 --ignore-vuln CVE-2026-45831 --ignore-vuln CVE-2026-45833
+          pip-audit --path "$AUDIT_PATH" --ignore-vuln CVE-2026-45829 --ignore-vuln CVE-2026-45830 --ignore-vuln CVE-2026-45831 --ignore-vuln CVE-2026-45833 "${dated[@]}"
         # CVE-2026-45829 (Critical pre-auth RCE) — risk accepted under v1.4.0 invariants.
         # Actual controls:
         #   - chromadb.PersistentClient (local embedded mode, path from config.yaml["indexing"]["chroma_path"])

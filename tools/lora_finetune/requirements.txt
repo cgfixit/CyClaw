@@ -17,9 +17,19 @@
 # transformers 5.5.0 is affected by CVE-2026-9856 (fixed in 5.10.0), and
 # datasets 4.3.0 by CVE-2026-66007 (fixed in 5.0.1). Keep these pins until
 # a compatible training stack is verified on CUDA. See README.md.
+#
+# Re-checked 2026-12-26: still blocked. The newest Unsloth then, 2026.12.16,
+# requires transformers<=5.18.0 / trl<=1.20.0 / datasets<5.0.0.
+# transformers moved 5.17.0 -> 5.25.1 for CVE-2026-145808 (GHSA-p9cj-vqc4-6qf6,
+# fixed in 5.25.0): the `transformers serve` command did not enforce its model
+# pin. This kit never runs that command; the pin moves so the floor stays
+# patched. transformers 5.25 requires huggingface-hub>=2.4.0, and datasets
+# 5.0.1 requires huggingface-hub<2.0, so datasets moved to 5.1.0 (hub<3.0) in
+# the same change. The four non-Unsloth pins resolve together; raise them
+# together, never one alone.
 
 unsloth==2026.9.4
-transformers==5.17.0
+transformers==5.25.1
 trl==1.13.0
-datasets==5.0.1
+datasets==5.1.0
 accelerate==1.15.0

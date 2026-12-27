@@ -49,15 +49,26 @@ Debian image exceptions, when there are any, are encoded only in `.trivyignore.y
   - before and after counts for bookworm and trixie;
   - a live boot smoke of the final image.
 - **Fixed in the image, not accepted:** the runtime stage of the `Dockerfile`
-  installs exact `trixie-security` versions of packages that the pinned base
-  ships unpatched:
+  pins exact `trixie-security` versions:
   - `libssl3t64`, `openssl` and `openssl-provider-legacy` `3.5.10-1~deb13u1`;
   - `libzstd1` `1.5.7+dfsg-1+deb13u1`;
-  - `login.defs` and `passwd` `1:4.17.4-2+deb13u1`.
+  - `login.defs` and `passwd` `1:4.17.5-0+deb13u1`.
 
   `ca-certificates` is pinned at `20250419+deb13u1` in both stages. Refresh
   these pins with every base-digest bump; never `apt-get upgrade` the whole
   image.
+- **Base digest re-pinned 2026-12-26** to the `3.12-slim-trixie` image built
+  2026-12-19 (`sha256:df5f432e…`, [#1885](https://github.com/cgfixit/CyClaw/issues/1885)).
+  That base already ships every version above, plus glibc `2.41-12+deb13u6`
+  (DSA-6693-1), so the pins now hold a floor and the `apt-get install` upgrades
+  nothing.
+- **An exact pin fails the build when Debian supersedes it.** DSA-6714-1
+  replaced shadow `1:4.17.4-2+deb13u1` with `1:4.17.5-0+deb13u1` between
+  2026-12-15 and 2026-12-16. From then until the 2026-12-26 re-pin no image
+  built, so the scheduled Trivy image scan had nothing to scan. A red
+  `docker-build` or Trivy image job whose log says `Version '…' was not found`
+  means the pins need moving, not that a finding appeared.
+  Evidence: [2026-12-26 resync](docs/audits/2026-12-26-security-alert-resync.md).
 - **No installer in the runtime image.** pip runs only in the builder stage,
   which runs `pip check` and then uninstalls pip. The runtime stage deletes the
   base image's own pip, its scripts and ensurepip's bundled pip wheel, and fails
@@ -95,10 +106,29 @@ Debian image exceptions, when there are any, are encoded only in `.trivyignore.y
 
 ### pillow 13.0.0 — retires the pillow 12.3.0 acceptance
 
-- **Pin:** `pillow==13.0.0` and `fastembed==0.9.1` in `constraints.txt`, the conda manifest, and the regenerated runtime locks.
+- **Pin:** `pillow==13.0.0` and `fastembed==0.10.0` in `constraints.txt`, the conda manifest, and the regenerated runtime locks.
 - **Evidence (2026-10-29):** [FastEmbed 0.9.1](https://pypi.org/pypi/fastembed/0.9.1/json) requires `pillow<14.0,>=10.3.0` on Python 3.12. 0.9.0 required `pillow<13`. OSV records [PYSEC-2026-4327](https://osv.dev/vulnerability/PYSEC-2026-4327) and [PYSEC-2026-4332](https://osv.dev/vulnerability/PYSEC-2026-4332) as fixed in pillow 13.0.0, along with the image and Arrow advisories previously accepted at 12.3.0. The pip-audit `PILLOW_IGNORES` list is removed. Chromadb CVE-2026-45829 / 45830 / 45831 / 45833 ignores stay.
 - **Prior block:** #1742 failed with `ResolutionImpossible` because fastembed 0.9.0 capped pillow below 13. That cap is gone in 0.9.1. `nemoguardrails==0.24.1` requires `fastembed>=0.2.2`, so 0.9.1 resolves.
 - **What this is not:** a new exception. A pin below 13.0.0 reopens the assessment. The [text/RAG memo](docs/security-philosophy/pillow-risk-acceptance.md) is the historical record of the retired acceptance, not a live exception.
+
+### orjson 3.13.0 and pillow 13.0.0 — accepted until 2027-02-01
+
+- **Decision:** the owner accepted these five advisories on 2026-12-27, because
+  neither package has a fixed release. The `transformers` and `filelock`
+  findings from the [2026-12-26 resync](docs/audits/2026-12-26-security-alert-resync.md)
+  were fixed by upgrading.
+- **Scope:** exactly these versions and CVEs.
+
+| Package | Advisories | Why accepted | What is not proven |
+|---|---|---|---|
+| `orjson` 3.13.0 | CVE-2026-111182, -111186, -111189, -120506 | No first-party import; it arrives through `chromadb`, `langgraph-sdk` and `langsmith` | Whether those libraries' own calls can reach the flaws ([#1887](https://github.com/cgfixit/CyClaw/issues/1887)) |
+| `pillow` 13.0.0 | CVE-2026-137940 | The flaw needs an `ImageMath` divide or modulo on image data. CyClaw imports no `PIL` and handles no images | — |
+
+- **Expiry is enforced.** `pip-audit.yml` ignores them only before 2027-02-01.
+  From that date the job reports them again with no edit needed.
+- **Review:** when either package ships a fix, or on 2027-02-01, whichever is
+  first. Upgrade and remove the ignore; renewing it needs a new owner decision.
+- `.osv-scanner.toml` and `.trivyignore.yaml` have no entry for these.
 
 ## Accepted Workflow Risks
 

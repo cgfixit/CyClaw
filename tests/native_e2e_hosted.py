@@ -1,4 +1,4 @@
-"""Native install E2E checker for .github/workflows/native-e2e-hosted.yml.
+"""Native install E2E checker for native-e2e-hosted.yml and macbook-e2e.yml.
 
 Run with the INSTALLED venv interpreter (~/.CyClaw/venv/bin/python on macOS,
 %USERPROFILE%\\.CyClaw\\venv\\Scripts\\python.exe on Windows) after the
@@ -10,7 +10,9 @@ What it does, in order:
 1. Builds the retrieval index from the committed corpus with this interpreter.
 2. Starts .claude/skills/CyClaw-Sandbox/mock_ollama.py and the gateway
    (``python -m uvicorn gate:app --no-proxy-headers``) exactly as ci.yml's live
-   smokes do, and waits on /api/tags and /health.
+   smokes do, and waits on /api/tags and /health. With ``--live-ollama``
+   (macbook-e2e.yml, on the operator's Mac) no mock is started: the gateway
+   uses the Ollama already serving the configured model.
 3. Console pairing: a wrong code is refused, the one-time code is accepted
    once (HttpOnly cookie that unlocks GET /soul, CSRF still enforced on a
    write) and refused on reuse.
@@ -61,6 +63,9 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MOCK_MODEL = "qwen3.8:27b-mlx"
+# A cold local model loads first; this outlasts api.graph_timeout_sec (780).
+LIVE_QUERY_TIMEOUT = 800
+LIVE_OLLAMA = "http://127.0.0.1:11434"  # models.local_llm.base_url in the shipped config
 # From tests/ci_rag_smoke.py: an asserted off-topic miss and an asserted
 # answerable probe on data/corpus/cyclaw_overview.md.
 OFF_TOPIC_QUERY = "Who won the 2014 FIFA World Cup final?"
@@ -215,6 +220,15 @@ def port_in_use(port: int) -> bool:
         return sock.connect_ex(("127.0.0.1", port)) == 0
 
 
+def ollama_has(base: str, model: str) -> bool:
+    try:
+        reply = Client(base).request("GET", "/api/tags", timeout=10)
+    except OSError:
+        return False
+    payload = reply.json() or {}
+    return reply.status == 200 and any(item.get("name") == model for item in payload.get("models") or [])
+
+
 def wait_ready(client: Client, path: str, proc: Proc, timeout: float) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -366,9 +380,14 @@ def check_api_key(res: Results, base: str, key: str) -> None:
     res.check("GET /audit/summary without a key is refused (401)", reply.status == 401, reply.brief())
 
 
-def check_queries(res: Results, base: str, mock_logs: list[Path]) -> dict[str, int]:
-    """Run the query checks; return the audit events they must have produced (event -> minimum count)."""
-    say("--- /query: injection, vault miss, RAG answer through the mock ---")
+def check_queries(res: Results, base: str, mock_logs: list[Path] | None) -> dict[str, int]:
+    """Run the query checks; return the audit events they must have produced (event -> minimum count).
+
+    ``mock_logs`` is None when the gateway talks to a real Ollama, which leaves
+    no access log here to count calls in.
+    """
+    live = mock_logs is None
+    say(f"--- /query: injection, vault miss, RAG answer through {'Ollama' if live else 'the mock'} ---")
     client = Client(base)
     expected = {"prompt_injection_blocked": 0, "user_gate_pause": 0, "rag_query": 0}
     reply = client.request("POST", "/query", body={"query": INJECTION_QUERY}, timeout=120)
@@ -385,14 +404,14 @@ def check_queries(res: Results, base: str, mock_logs: list[Path]) -> dict[str, i
         f"model_used={payload.get('model_used')}",
     )
 
-    before = sum(_chat_calls(path) for path in mock_logs)
-    reply = client.request("POST", "/query", body={"query": RAG_QUERY}, timeout=600)
+    before = sum(_chat_calls(path) for path in mock_logs or [])
+    reply = client.request("POST", "/query", body={"query": RAG_QUERY}, timeout=LIVE_QUERY_TIMEOUT if live else 600)
     payload = reply.json() or {}
     expected["rag_query"] += reply.status == 200 and payload.get("needs_confirm") is False
     answer = str(payload.get("answer") or "")
     sources = [str(item.get("source", "")) for item in payload.get("sources") or [] if isinstance(item, dict)]
     time.sleep(0.5)  # let the mock's log handler flush its access line
-    after = sum(_chat_calls(path) for path in mock_logs)
+    after = sum(_chat_calls(path) for path in mock_logs or [])
     res.check(
         "corpus question is answered locally from the vault",
         reply.status == 200
@@ -404,9 +423,13 @@ def check_queries(res: Results, base: str, mock_logs: list[Path]) -> dict[str, i
         f"model_used={payload.get('model_used')} llm_model={payload.get('llm_model')}",
     )
     res.check(
-        "RAG answer came back through the mock model",
-        bool(answer.strip()) and "[LLM Error" not in answer and not payload.get("error") and after > before,
-        f"answer_chars={len(answer)} error={payload.get('error')} mock_chat_calls={before}->{after}",
+        f"RAG answer came back through {'Ollama' if live else 'the mock model'}",
+        bool(answer.strip())
+        and "[LLM Error" not in answer
+        and not payload.get("error")
+        and (live or after > before),
+        f"answer_chars={len(answer)} error={payload.get('error')} "
+        + ("live model" if live else f"mock_chat_calls={before}->{after}"),
     )
     return expected
 
@@ -548,6 +571,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--mock-port", type=int, default=11434, help="must match models.local_llm.base_url in the repo config"
     )
+    parser.add_argument(
+        "--live-ollama",
+        action="store_true",
+        help="use the Ollama already serving the configured model on 11434 instead of starting the mock",
+    )
     parser.add_argument("--smoke", choices=("auto", "macos", "windows", "none"), default="auto")
     parser.add_argument("--fs-root", type=Path, default=Path.home() / "CyClaw-FS")
     parser.add_argument("--fs-denied", default=DEFAULT_DENIED)
@@ -584,7 +612,10 @@ def main(argv: list[str] | None = None) -> int:
     if sys.version_info[:2] != (3, 12):
         say(f"FATAL: CyClaw targets Python 3.12; this interpreter is {sys.version.split()[0]}")
         return 2
-    for port in (args.gateway_port, args.mock_port):
+    if args.live_ollama and not ollama_has(LIVE_OLLAMA, MOCK_MODEL):
+        say(f"FATAL: no Ollama serving {MOCK_MODEL} on {LIVE_OLLAMA}")
+        return 2
+    for port in (args.gateway_port,) if args.live_ollama else (args.gateway_port, args.mock_port):
         if port_in_use(port):
             say(f"FATAL: 127.0.0.1:{port} is already in use; refusing to test someone else's server")
             return 2
@@ -624,24 +655,27 @@ def main(argv: list[str] | None = None) -> int:
                 print_log(log)
                 return 1
 
-        mock = runner.start(
-            "mock-ollama",
-            [
-                sys.executable,
-                str(repo / ".claude" / "skills" / "CyClaw-Sandbox" / "mock_ollama.py"),
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(args.mock_port),
-                "--model",
-                MOCK_MODEL,
-                "--verbose",
-            ],
-            runtime_dir,
-            child_env(keep_key=False),
-        )
-        if not wait_ready(Client(f"http://127.0.0.1:{args.mock_port}"), "/api/tags", mock, 60):
-            return 1
+        mock_logs: list[Path] | None = None
+        if not args.live_ollama:
+            mock = runner.start(
+                "mock-ollama",
+                [
+                    sys.executable,
+                    str(repo / ".claude" / "skills" / "CyClaw-Sandbox" / "mock_ollama.py"),
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    str(args.mock_port),
+                    "--model",
+                    MOCK_MODEL,
+                    "--verbose",
+                ],
+                runtime_dir,
+                child_env(keep_key=False),
+            )
+            if not wait_ready(Client(f"http://127.0.0.1:{args.mock_port}"), "/api/tags", mock, 60):
+                return 1
+            mock_logs = [runtime_dir / "mock_ollama.log", *mock.logs]
         gateway = runner.start(
             "gateway",
             [
@@ -667,7 +701,7 @@ def main(argv: list[str] | None = None) -> int:
         if not wait_ready(Client(base), "/health", gateway, args.startup_timeout):
             return 1
         started = True
-        say(f"gateway and mock are up ({base})")
+        say(f"gateway is up ({base}), model: {'Ollama' if args.live_ollama else 'mock'}")
 
         # Pairing first: the code's redemption window opens when the gateway starts serving.
         check_pairing(res, base, pairing_code, wrong_code)
@@ -679,14 +713,23 @@ def main(argv: list[str] | None = None) -> int:
                 f"{smoke_kind}-smoke",
                 smoke,
                 repo,
-                child_env(keep_key=True, extra={"PORT": str(args.gateway_port), "PYTHON": sys.executable}),
+                child_env(
+                    keep_key=True,
+                    extra={
+                        "PORT": str(args.gateway_port),
+                        "PYTHON": sys.executable,
+                        # The smoke asks the model first, so it pays for a cold load.
+                        "SMOKE_MAX_TIME": str(LIVE_QUERY_TIMEOUT if args.live_ollama else 30),
+                    },
+                ),
                 runtime_dir,
-                timeout=900,
+                # Up to three smoke requests reach the model.
+                timeout=3 * LIVE_QUERY_TIMEOUT + 300 if args.live_ollama else 900,
             )
             print_log(log, tail=100)
             res.check(f"{smoke_kind} smoke script", rc == 0, f"exit {rc}")
 
-        expected = check_queries(res, base, files_under(runtime_dir / "mock_ollama.log", *mock.logs))
+        expected = check_queries(res, base, mock_logs)
         check_fsconnect(res, base, key, args.fs_root, args.fs_denied, args.fs_denied_sentinel)
         check_audit(res, base, key, expected, audit_file, audit_baseline)
     finally:
