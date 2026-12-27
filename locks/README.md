@@ -36,7 +36,8 @@ macOS and do not "fix" the pin. The exact commands are in `CLAUDE.md` §8 and
    to run anywhere except an arm64
    macOS host (`lock generation requires the supported arm64 macOS host`), so
    lock regeneration cannot be done from a Linux container. Regenerate; never
-   hand-merge a lock.
+   hand-merge a lock. Without a Mac, let the hosted runner do it (next
+   section).
 3. Run the checks below before pushing.
 
 The refresh scripts seed their staging directory with the tracked locks, so
@@ -73,15 +74,48 @@ and cache. Linux/Windows locks target x86_64; macOS locks target the native
 arm64 host. Successful cross-platform resolution is not proof of installation
 on every platform; the hosted install matrix supplies that separate evidence.
 
+## Regenerating without a Mac
+
+`.github/workflows/refresh-locks.yml` runs both refresh scripts, unmodified,
+on GitHub's hosted Apple Silicon runner (`macos-latest`), which passes their
+host check. It runs on any pull request that changes a fingerprinted input and
+uploads a `refreshed-locks` artifact:
+
+- `locks/`: the regenerated locks and both `*-inputs.json` records;
+- `lock-refresh.patch`: `git diff` of `locks/` against the PR head.
+
+The job summary lists the pins that moved. The job only reads the repository:
+it never commits or pushes, and a difference does not fail it. To use the
+result, download the artifact, read the patch, apply it on the PR branch
+(`git apply lock-refresh.patch`), run the checks below and push. The next run
+on that push should report the locks as byte-identical.
+
+Three limits:
+
+- **It is a proposal, not a verdict.** The patch is what the scripts produced
+  on a runner the operator does not control. Review it like any diff, and
+  treat a fork PR's artifact as untrusted. The hosted install matrix is still
+  the proof that the locks install.
+- **`--upgrade-package` needs a manual run.** A pull request passes no
+  arguments, so a transitive moves only when an input forces it. An exact pin
+  in `constraints.txt` does that on its own (adding `filelock==4.3.3` moved
+  that one line). `workflow_dispatch` takes an `upgrade_packages` input, and
+  like any manual run it needs the workflow on the default branch.
+- **uv is pinned there, by version and wheel hash.** The lock bytes depend on
+  the uv release. With unchanged inputs the job is a control: its output must
+  be byte-identical to the tracked locks. Re-run that control whenever the uv
+  pin moves.
+
 ## Dependabot
 
 `.github/dependabot.yml` lets Dependabot edit only the manifests (monthly for
 pip, with `locks/**` excluded, and a 7-day release cooldown that security
 updates skip) and never a hashed lock, because it cannot run
 the refresh scripts. A Dependabot pip PR is therefore a shopping list, not a
-merge candidate: it stays red on the lock contract until the operator checks
-it out on the Mac, runs the owning refresh script, and pushes the regenerated
-locks onto the same branch. Major updates form a separate group from
+merge candidate: it stays red on the lock contract until the regenerated
+locks are pushed onto the same branch, either from the Mac (run the owning
+refresh script) or from the `refreshed-locks` artifact that
+`refresh-locks.yml` attaches to the PR's own run. Major updates form a separate group from
 minor/patch updates. Torch and the Pydantic pair are excluded from automatic
 updates; inspect the current Dependabot configuration for the remaining
 compatibility limits.

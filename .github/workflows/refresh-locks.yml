@@ -1,0 +1,157 @@
+# ==============================================================================
+# CyClaw — Regenerate the hashed locks on a hosted arm64 macOS runner
+#
+# scripts/refresh-runtime-lock.sh and scripts/refresh-ci-locks.sh refuse to
+# run anywhere but an arm64 macOS host. Until this workflow, that meant the
+# operator's own Mac: a Dependabot pip PR, or any pin change made from a Linux
+# container, stayed red on the lock contract until someone ran both scripts
+# there by hand (locks/README.md "Changing a pin").
+#
+# `macos-latest` is GitHub's Apple Silicon runner, so it passes the scripts'
+# own host check with no change to either script. This job runs both scripts
+# unmodified on the PR's files and publishes the result as an artifact:
+#   - locks/                 the regenerated locks and the two inputs records
+#   - lock-refresh.patch     `git diff` of locks/ against the PR head
+#
+# It is a REPORTING job. It never commits, pushes or comments (the token is
+# `contents: read`), and a difference does not fail it: the job summary says
+# which pins moved. It fails only when a script or the lock contract fails.
+# Somebody still has to read the patch and commit it, and the hosted install
+# matrix in ci.yml / pip-audit.yml is still the proof that the locks install.
+#
+# With unchanged inputs the job is a control: the regenerated locks must be
+# byte-identical to the tracked ones, which is what shows this runner and this
+# uv reproduce the Mac's output.
+#
+# A pull request from a fork runs the fork's scripts, with a read-only token
+# and no secrets, exactly as ci.yml runs its tests. Treat a fork's artifact
+# like its diff: review it, never trust it.
+# ==============================================================================
+
+name: Refresh hashed locks (arm64 macOS runner)
+
+on:
+  # Every path either refresh script fingerprints (locks/runtime-inputs.json,
+  # locks/ci-inputs.json), plus this file so a change to it is exercised.
+  pull_request:
+    paths:
+      - 'constraints.txt'
+      - 'pyproject.toml'
+      - 'requirements.txt'
+      - 'requirements-test.txt'
+      - 'requirements-torch.txt'
+      - 'scripts/ci-lock-inputs/**'
+      - 'scripts/refresh-runtime-lock.sh'
+      - 'scripts/refresh-ci-locks.sh'
+      - 'scripts/check_lock_contract.py'
+      - '.github/workflows/refresh-locks.yml'
+  # Manual runs need this file on the default branch first.
+  workflow_dispatch:
+    inputs:
+      upgrade_packages:
+        description: 'Space-separated transitives to pass as --upgrade-package (exact versions belong in constraints.txt)'
+        required: false
+        default: ''
+
+# Deny-all by default; the job grants only what it needs.
+permissions: {}
+
+concurrency:
+  group: refresh-locks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    name: refresh-locks (arm64 macOS)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read # checkout only; this job never writes to the repository
+    steps:
+      - name: Checkout the head under review
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The PR head, not GitHub's merge commit: the patch has to apply to
+          # the branch it will be committed on.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install uv (hash-pinned)
+        # The refresh scripts call `uv pip compile`. 0.13.17 is the pin because
+        # it reproduced the tracked Linux and Windows runtime locks byte for
+        # byte on 2026-12-26, and uv below 0.13.4 still trusts the distrusted
+        # emSign root (GHSA-hq85-5cpj-mr62). The hash is the macOS arm64 wheel;
+        # moving the version means moving the hash and re-running the control.
+        run: |
+          printf '%s\n' 'uv==0.13.17 --hash=sha256:f53c76dc63e594d8e897d27f1bc529c708dcc7de6f2491be1e70c16d06989bdb' > "$RUNNER_TEMP/uv-requirements.txt"
+          python -m pip install --require-hashes --no-deps -r "$RUNNER_TEMP/uv-requirements.txt"
+          uv --version
+
+      - name: Regenerate both lock groups
+        env:
+          # Workflow input, passed through the environment and never
+          # interpolated into the script. Empty on pull_request.
+          UPGRADE_PACKAGES: ${{ inputs.upgrade_packages }}
+          PYTHON_BIN: ${{ steps.python.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          uname -sm
+          export UV_CACHE_DIR="$RUNNER_TEMP/cyclaw-uv-cache"
+          args=()
+          read -r -a names <<< "${UPGRADE_PACKAGES:-}"
+          for name in ${names[@]+"${names[@]}"}; do
+            args+=(--upgrade-package "$name")
+          done
+          # Both scripts validate each name themselves and reject anything else.
+          bash scripts/refresh-runtime-lock.sh ${args[@]+"${args[@]}"}
+          bash scripts/refresh-ci-locks.sh ${args[@]+"${args[@]}"}
+
+      - name: Check the lock contract on the result
+        env:
+          PYTHON_BIN: ${{ steps.python.outputs.python-path }}
+        run: |
+          "$PYTHON_BIN" scripts/check_lock_contract.py
+
+      - name: Report what moved
+        run: |
+          set -euo pipefail
+          git diff --binary -- locks/ > "$RUNNER_TEMP/lock-refresh.patch"
+          {
+            echo "## Lock refresh on $(uname -sm), $(uv --version)"
+            echo
+            if [ -s "$RUNNER_TEMP/lock-refresh.patch" ]; then
+              echo "The regenerated locks **differ** from this head. Download the \`refreshed-locks\` artifact, review \`lock-refresh.patch\`, and commit it."
+              echo
+              echo '```text'
+              git diff --stat -- locks/
+              echo '```'
+              echo
+              echo "Pins that moved (\`-\` tracked, \`+\` regenerated):"
+              echo
+              echo '```diff'
+              git diff --unified=0 -- locks/ | grep -E '^[+-][A-Za-z0-9][A-Za-z0-9._-]*==' | sort -u || true
+              echo '```'
+            else
+              echo "The regenerated locks are **byte-identical** to this head: nothing to commit."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -s "$RUNNER_TEMP/lock-refresh.patch" ]; then
+            echo "::notice title=Locks differ::Regenerated locks differ from this head; see the refreshed-locks artifact."
+          fi
+          cp "$RUNNER_TEMP/lock-refresh.patch" lock-refresh.patch
+
+      - name: Upload the regenerated locks
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: refreshed-locks
+          path: |
+            locks/
+            lock-refresh.patch
+          if-no-files-found: error
+          retention-days: 14

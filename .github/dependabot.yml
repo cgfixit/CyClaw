@@ -38,9 +38,9 @@
 #
 # WHAT A pip PR FROM HERE IS: a shopping list, not a merge candidate. It moves
 # pins in constraints.txt / pyproject.toml / requirements*.txt and stays red
-# on the lock contract until the operator checks it out on the Mac, runs the
-# refresh script (locks/README.md "Changing a pin") and pushes the regenerated
-# locks onto the same branch. An indirect dependency with no constraints.txt
+# on the lock contract until the regenerated locks are pushed onto the same
+# branch: from the Mac (locks/README.md "Changing a pin"), or from the
+# `refreshed-locks` artifact refresh-locks.yml attaches to the PR's own run. An indirect dependency with no constraints.txt
 # pin (aiohttp before #1715 pinned it) gets no PR from here; the daily
 # pip-audit cron on main is what catches those.
 #

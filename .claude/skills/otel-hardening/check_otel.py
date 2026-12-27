@@ -676,9 +676,11 @@ INVENTORY: tuple[dict[str, object], ...] = (
     {
         "name": "uv (lock refresh + cloud venv driver)", "category": 3, "controls": {},
         "url": "https://github.com/astral-sh/uv/blob/main/crates/uv-static/src/env_vars.rs",
-        "versions": "external binary, never pinned by the repo: scripts/refresh-runtime-lock.sh and "
-                    "scripts/refresh-ci-locks.sh (operator-run, arm64 macOS only, `uv pip compile` into a "
-                    "staged lock dir) and .claude/skills/cyclaw-gotchas/driver.sh (cloud sandbox venv, "
+        "versions": "external binary, pinned in one place only: scripts/refresh-runtime-lock.sh and "
+                    "scripts/refresh-ci-locks.sh (arm64 macOS only, `uv pip compile` into a staged lock "
+                    "dir; run by the operator with their own uv, or by .github/workflows/refresh-locks.yml "
+                    "on the hosted runner with uv==0.13.17 installed by wheel hash, added 2026-12-26) "
+                    "and .claude/skills/cyclaw-gotchas/driver.sh (cloud sandbox venv, "
                     "`uv pip install` when uv is on PATH, pip otherwise). The Dockerfile's uv stage was "
                     "removed 2026-09-11 and has not returned; no runtime code path spawns uv. The lock "
                     "scripts' UV_BIN (like their PYTHON_BIN) is the operator's path to their own uv install, "

@@ -294,7 +294,11 @@ expire it.
   from `scripts/refresh-runtime-lock.sh` into a scratch directory seeded with
   the tracked lock (a no-change control reproduced the Linux lock
   byte-for-byte) and diff the pins. Never copy that output into `locks/`:
-  regeneration belongs to the arm64 Mac (`locks/README.md`).
+  regeneration belongs to an arm64 macOS host, which is the operator's Mac or
+  the hosted runner in `.github/workflows/refresh-locks.yml`. That job
+  attaches a `refreshed-locks` artifact to any PR that changes a lock input;
+  `gh api repos/<owner>/<repo>/actions/artifacts/<id>/zip` downloads it from a
+  cloud session (`locks/README.md`, "Regenerating without a Mac").
 - **Bot review triggers:** the owner comments `@codex review` to start a
   Codex pass; `@codex apply fixes` hands the fix to Codex; `@copilot resolve
   the merge conflicts ...` with explicit write permission is how conflicts on

@@ -956,6 +956,9 @@ and `locks/requirements-lock-{linux,windows,macos}.txt` files with `--require-ha
 Each runtime lock contains the full non-Torch runtime graph
 for Python 3.12. Regenerate all three with `scripts/refresh-runtime-lock.sh` on
 the supported arm64 macOS host, then review the changed versions and hashes.
+Without a Mac, `.github/workflows/refresh-locks.yml` runs the same scripts on
+GitHub's hosted arm64 macOS runner and attaches the result to the pull request
+(`locks/README.md`, "Regenerating without a Mac").
 
 `constraints.txt` remains the shared ceiling for editable installs, test tools,
 and optional dependency profiles. It is also an input to lock generation.
