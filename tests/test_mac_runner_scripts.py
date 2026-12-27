@@ -142,7 +142,7 @@ def test_one_start_is_one_run_then_unregisters(mac: Mac) -> None:
 def test_a_job_the_script_did_not_dispatch_never_runs_a_step(mac: Mac) -> None:
     mac.job_run_id("666")
     done = mac.start(STUB_RESULT="")
-    assert "started for run 4242 only" in (mac.home / "guard.txt").read_text()
+    assert "REFUSED a job" in done.stdout and "/actions/runs/666" in done.stdout
     assert not (mac.home / "always-step.txt").exists()
     assert done.returncode != 0
     assert "runs/4242/cancel" in mac.gh_calls()
@@ -206,6 +206,14 @@ def test_the_command_file_calls_the_installed_script(mac: Mac) -> None:
         start_new_session=True,
     )
     assert done.returncode == 3 and "called with --mock" in done.stdout
+
+
+def test_the_guard_does_not_look_its_target_up_by_name() -> None:
+    """macOS's pkill and pgrep leave out their own ancestors, and the worker is
+    one: matching by name stopped the job on Linux and did nothing on a Mac."""
+    guard = _SCRIPT.read_text(encoding="utf-8").split("<<GUARD_EOF", 1)[1].split("\nGUARD_EOF", 1)[0]
+    assert 'kill -KILL "\\$PPID"' in guard
+    assert "pkill" not in guard and "pgrep" not in guard
 
 
 def test_nothing_starts_at_login() -> None:

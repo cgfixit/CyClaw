@@ -41,6 +41,7 @@ MODEL_TAG="qwen3.8:27b-mlx"
 BASE="${CYCLAW_RUNNER_HOME:-$HOME/Github-Runners/cyclaw}"
 RUNNER_DIR="$BASE/runner"
 GUARD="$BASE/job-guard.sh"
+REFUSED="$BASE/refused-run"
 LOCK="$BASE/.running"
 
 # Homebrew, for a shell that was opened without it.
@@ -145,6 +146,7 @@ dispatched="$(api -X POST "repos/$REPO/actions/workflows/$WORKFLOW/dispatches" \
 IFS=$'\t' read -r run_id run_url <<< "$dispatched"
 case "$run_id" in ''|*[!0-9]*) run_id=""; die "GitHub returned no run id for the dispatch." ;; esac
 
+rm -f "$REFUSED"
 cat > "$GUARD" <<GUARD_EOF
 #!/bin/bash
 # Written by start-cyclaw-runner.sh on every start; edits are overwritten.
@@ -152,9 +154,15 @@ if [ "\${GITHUB_RUN_ID:-}" = "$run_id" ]; then
   echo "This is run $run_id, the one this Mac was started for."
   exit 0
 fi
-echo "::error::This Mac was started for run $run_id only. Stopping."
-/usr/bin/pkill -KILL -f "$RUNNER_DIR/bin/Runner.Worker"
-kill -KILL "\$PPID"
+# The runner starts this with \`bash -e\`; nothing below may end it early.
+set +e
+echo "\${GITHUB_RUN_ID:-unknown}" > "$REFUSED"
+# The parent is Runner.Worker, which runs the job's steps. Returning, even with
+# an error, would let it go on to them, so never return while it is alive.
+while kill -0 "\$PPID" 2>/dev/null; do
+  kill -KILL "\$PPID" 2>/dev/null
+  sleep 1
+done
 exit 1
 GUARD_EOF
 chmod 700 "$GUARD"
@@ -177,6 +185,10 @@ say "Keep this window open until the run ends. Closing it cancels the run."
   cd "$RUNNER_DIR"
   exec caffeinate -is ./run.sh
 ) || say "the runner application exited with an error"
+if [ -f "$REFUSED" ]; then
+  say "REFUSED a job this window did not start: https://github.com/$REPO/actions/runs/$(cat "$REFUSED")"
+  die "none of its steps ran. Look at who started it, then start again."
+fi
 
 # The result reaches GitHub a few seconds after the runner exits.
 result=""
