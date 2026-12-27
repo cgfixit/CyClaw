@@ -59,11 +59,17 @@ The current direct profile is:
 
 ```text
 unsloth==2026.9.4
-transformers==5.17.0
+transformers==5.25.1
 trl==1.13.0
-datasets==5.0.1
+datasets==5.1.0
 accelerate==1.15.0
 ```
+
+Re-checked 2026-12-26: `transformers` moved to 5.25.1 for CVE-2026-145808, and
+`datasets` to 5.1.0 because Transformers 5.25 needs `huggingface-hub>=2.4.0`,
+which Datasets 5.0.1 excludes. The newest Unsloth then (`2026.12.16`) still
+caps Transformers at 5.18.0 and Datasets below 5.0.0, so the profile stays
+blocked.
 
 The conflict is deliberate: the patched Transformers and Datasets floors must
 not be lowered to make the resolver succeed, and `requirements.txt` records the
