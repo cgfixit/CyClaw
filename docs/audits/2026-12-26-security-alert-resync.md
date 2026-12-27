@@ -4,7 +4,9 @@ Resync of `main@f49e009` against the open Dependabot alerts, the failing
 security workflows, the open issues and the two open Dependabot pull requests.
 One defect was fixed (the container image had stopped building), one pin pair
 moved in the optional LoRA kit, and the rest is recorded here with the evidence
-for an owner decision. The only runtime dependency that moved is `filelock`, 4.2.4 to 4.3.3.
+for an owner decision. Two
+sets of runtime dependencies moved: `filelock` for its advisories, and the four
+versions the owner had already chosen in issue #1776.
 
 ## Result at a glance
 
@@ -164,6 +166,34 @@ The locked 4.3.3 was installed by hash beside the pinned `torch`,
 `huggingface-hub` and `sentence-transformers`: `pip check` is clean and the lock
 excludes a second holder.
 
+## The #1776 version picks, applied 2026-12-27
+
+The owner chose these versions on 2026-11-14 and tied them to the trixie base
+and one lock regeneration. Both conditions are now met.
+
+| Package | Old | New |
+|---|---|---|
+| `langgraph` | 1.2.15 | 1.2.22 |
+| `fastapi` | 0.143.3 | 0.162.2 |
+| `pydantic` / `pydantic-core` | 2.13.5 / 2.46.5 | 2.14.3 / 2.50.4 |
+| `langchain-core` | 1.6.12 | 1.7.6 |
+| `langchain-protocol` (transitive) | 0.0.19 | 0.0.22 |
+
+Nothing else moved in any lock (run 52069034847). None of them carries an
+advisory on PyPI, and none fixes one: this is currency, not a security fix.
+
+- **API behaviour.** 80 responses (nine POST routes with eight body shapes each,
+  and eight GETs) were compared between the old and new versions. They differ
+  only in random tokens and timestamps. The OpenAPI schema is identical.
+- **FastAPI's breaking changes** from 0.144 to 0.162 concern form fields, file
+  inputs, the `root_path` and `openapi_prefix` options, removed `**extra`
+  arguments, and JSON `null` bodies. CyClaw uses none of the first four, and the
+  `null` body was among the 80 compared.
+- **Telemetry.** The new `langgraph` and `langchain-core` wheels still contain no
+  telemetry code, and the tracing switches CyClaw sets are unchanged.
+- **Tests.** Every test file passed against the new versions locally; the
+  hosted platforms run them again in CI.
+
 ## transformers CVE-2026-145808: the fix needs huggingface-hub 2.x
 
 GHSA-p9cj-vqc4-6qf6, CVSS 7.5: the `transformers serve` command does not
@@ -258,7 +288,7 @@ the newest release, 2026.12.16 (which requires `transformers<=5.18.0`,
 | Issue | State after this resync |
 |---|---|
 | #1885 dependency drift | Its suggested base-digest and shadow-pin refresh is done here. Its `filelock` suggestion is done too, with the locks regenerated on a hosted Mac |
-| #1776 lock regeneration | `filelock` is done, and `refresh-locks.yml` removes the need for a Mac. Still open for the version bumps it plans, and for `transformers`: a four-pin move, not a transitive bump |
+| #1776 lock regeneration | `filelock` is done, and `refresh-locks.yml` removes the need for a Mac. Its version picks are applied too. Still open for `transformers`: a four-pin move, not a transitive bump |
 | #1887 `orjson` | Unchanged: 3.13.0 is still the newest release |
 | #1816 residual scanner findings | The image it tracks has not built since 2026-12-16; the next scan after this PR is the first on a current base |
 | #1841 scanner sweep items, #1874 index cleanup, #1746 Windows 10 | Not touched. No commit on `main` since their last update touches the files they name |
