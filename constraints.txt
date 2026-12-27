@@ -137,6 +137,10 @@ nemoguardrails==0.24.1
 # version for PYSEC-2026-4327 and PYSEC-2026-4332. Both are transitives.
 fastembed==0.9.1
 pillow==13.0.0
+# Transitive of huggingface-hub and torch, pinned for the 30 advisories fixed
+# in 4.3.0 (CVE-2026-144333 ... -144405, 5 medium and 25 low; #1776). 4.3.3 is
+# the newest 4.3.x, the pick recorded in #1776. Nothing first-party imports it.
+filelock==4.3.3
 
 # Optional CEL sanitizer backend for Numbat monitor-only rules (pyproject extra:
 # numbat-cel). Default-off; only installed when the operator opts into CEL rules.
