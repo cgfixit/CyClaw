@@ -147,8 +147,12 @@ LAST_VERIFIED_VENDOR_PINS = {
     # "langgraph-cli analytics" inventory row's own note.
     # langchain itself left the manifests with the agentic-deepagents extra
     # (October 2026); langchain-core, a base dependency, is what stays.
-    "langchain-core": "1.6.12",
-    "langgraph": "1.2.15",
+    # 2026-12-27, wheels diffed old -> new: langchain-core 1.6.12 -> 1.7.6 and
+    # langgraph 1.2.15 -> 1.2.22 still have zero hits for the same terms; the
+    # tracing env names are unchanged, and the one new env read is
+    # LANGGRAPH_DEFAULT_RECURSION_LIMIT.
+    "langchain-core": "1.7.6",
+    "langgraph": "1.2.22",
     # 0.23.0 -> 0.24.0 re-verified 2026-08-27 against the installed 0.24.0
     # source: nemoguardrails/telemetry.py:372-374 still honors
     # NEMO_GUARDRAILS_NO_USAGE_STATS and DO_NOT_TRACK (1/true); the usage
@@ -272,7 +276,7 @@ INVENTORY: tuple[dict[str, object], ...] = (
                      "LANGSMITH_TRACING": "false", "LANGCHAIN_TRACING": "false",
                      "LANGSMITH_OTEL_ENABLED": "false"},
         "url": "https://docs.smith.langchain.com/observability/how_to_guides/trace_with_langchain",
-        "versions": "langchain-core==1.6.12, langgraph==1.2.15, langsmith==0.14.11",
+        "versions": "langchain-core==1.7.6, langgraph==1.2.22, langsmith==0.14.11",
         "enforcement": "env before import (get_env_var lru_cache latches); 5 credential/destination "
                        "names popped; upload attempted even with no API key, so the pop alone is not enough",
         "scope": "every graph invocation",
@@ -296,7 +300,7 @@ INVENTORY: tuple[dict[str, object], ...] = (
         "name": "langgraph-cli analytics", "category": 1,
         "controls": {"LANGGRAPH_CLI_NO_ANALYTICS": "1"},
         "url": "https://github.com/langchain-ai/langgraph/tree/main/libs/cli",
-        "versions": "langgraph==1.2.15 family", "enforcement": "env before any CLI use",
+        "versions": "langgraph==1.2.22 family", "enforcement": "env before any CLI use",
         "scope": "dev tooling only (no runtime path invokes the CLI)",
         "reviewed": "2026-08-15", "evidence": "belt-and-suspenders; runtime langgraph carries no own telemetry",
     },

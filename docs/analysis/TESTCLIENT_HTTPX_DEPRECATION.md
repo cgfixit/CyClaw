@@ -2,7 +2,7 @@
 
 **Status:** warning **filtered** (restored 2026-07-27, re-verified 2026-08-29, see below) · no runtime impact · `httpx2` migration still owed before a future Starlette major
 **Filed:** 2026-06-19 · **Updated:** 2026-10-23
-**Applies to:** `starlette==1.8.0`, `httpx==0.28.1`, `fastapi==0.143.3` (current pins since #1744; starlette and httpx are both **direct** pins in `pyproject.toml`, `requirements.txt`, and `constraints.txt` — starlette serves `gate.py`'s five middleware/request/response imports, httpx serves `llm/client.py`). The 2026-08-29 wheel inspection below was against `starlette==1.3.1`; on 2026-10-23 the `testclient.py` shim and its warning message were re-read unchanged in the `1.8.0` (pinned) and `1.9.0` (latest) wheels.
+**Applies to:** `starlette==1.8.0`, `httpx==0.28.1`, `fastapi==0.162.2` (fastapi since #1891, the others since #1744; starlette and httpx are both **direct** pins in `pyproject.toml`, `requirements.txt`, and `constraints.txt` — starlette serves `gate.py`'s five middleware/request/response imports, httpx serves `llm/client.py`). The 2026-08-29 wheel inspection below was against `starlette==1.3.1`; on 2026-10-23 the `testclient.py` shim and its warning message were re-read unchanged in the `1.8.0` (pinned) and `1.9.0` (latest) wheels.
 
 **2026-07-27 regression + fix:** the `filterwarnings` entry described below as "Done
 2026-07-19" was silently dropped as collateral damage by an unrelated commit
@@ -38,7 +38,7 @@ published wheels on that date — none of it is recalled from the earlier entrie
 - **The message-only filter's original reason has lapsed (2026-10-23).** It was scoped that way
   because the conda lane then installed `fastapi=0.115.9` from conda-forge, which resolves
   `starlette<0.46.0`, and starlette 0.4x has no `StarletteDeprecationWarning` class. The conda
-  lane now installs `fastapi==0.143.3` and `starlette==1.8.0` from `environment.yml`'s `pip:`
+  lane now installs `fastapi==0.162.2` and `starlette==1.8.0` from `environment.yml`'s `pip:`
   tail, the same pins as the pip lane, so both lanes carry the class and both fire the warning.
   The message-only filter still works in both lanes and is left as is; a class-qualified filter
   would now parse too, but nothing requires the change.
@@ -102,7 +102,7 @@ We currently pin:
 
 ```
 httpx==0.28.1        # classic httpx, 0.x line; direct pin (serves llm/client.py)
-starlette==1.8.0     # direct pin; fastapi==0.143.3 on the same pip path
+starlette==1.8.0     # direct pin; fastapi==0.162.2 on the same pip path
 ```
 
 `httpx==0.28.1` is the classic line, so the warning fires. `httpx2` exists on PyPI

@@ -443,7 +443,7 @@ delegates Step 1 to it rather than duplicating it).
   `tests/nemo_runtime/`, `"0.24.1"` in `guardrails/verify_install.py` and
   `otel-hardening`'s `LAST_VERIFIED_VENDOR_PINS`, and `pendulum==3.3.0` /
   `pgvector==0.5.1`, the `langgraph-cli analytics` row's
-  `langgraph==1.2.15 family`, and the core-libs row's `hatchling==1.32.4`
+  `langgraph==1.2.22 family`, and the core-libs row's `hatchling==1.32.4`
   in `check_otel.py`'s *prose* inventory, which `--strict` never reads —
   then `dep-guard` and
   `check_otel.py --strict` as the authoritative re-check, knowing the

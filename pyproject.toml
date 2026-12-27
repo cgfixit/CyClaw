@@ -8,11 +8,11 @@ version = "1.9.0"
 description = "Offline-first RAG server with graph-enforced security routing"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "fastapi==0.143.3",
+    "fastapi==0.162.2",
     "uvicorn[standard]==0.54.0",
-    "pydantic==2.13.5",
-    # pydantic-core is intentionally not pinned here: pydantic==2.13.5 hard-pins its
-    # exact pydantic-core (2.46.5), and constraints.txt locks that same version. The
+    "pydantic==2.14.3",
+    # pydantic-core is intentionally not pinned here: pydantic==2.14.3 hard-pins its
+    # exact pydantic-core (2.50.4), and constraints.txt locks that same version. The
     # dep-guard D1 lock-step check reads the pair from constraints.txt, not pyproject.
     "chromadb==1.5.9",  # CVE-2026-45829 (Critical pre-auth RCE; no upstream patch). Risk accepted ONLY for local/offline air-gapped use via PersistentClient (embedded mode, path from config.yaml). No HttpClient, no trust_remote_code. See SECURITY.md + pip-audit workflow.
     # Already pulled by Chroma/kubernetes/requests-oauthlib; patch every install surface.
@@ -50,8 +50,8 @@ dependencies = [
     "numpy==1.26.4",
     "nltk==3.10.4",
     "nemoguardrails==0.24.1",
-    "langgraph==1.2.15",
-    "langchain-core==1.6.12",
+    "langgraph==1.2.22",
+    "langchain-core==1.7.6",
     # langgraph-sdk imports websockets.asyncio at graph import time; keep this direct
     # so legacy/no-deps paths cannot strand the app on websockets 12.x.
     "websockets==15.0.1",
