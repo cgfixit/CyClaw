@@ -108,7 +108,7 @@ Debian image exceptions, when there are any, are encoded only in `.trivyignore.y
 
 - **Pin:** `pillow==13.0.0` and `fastembed==0.10.0` in `constraints.txt`, the conda manifest, and the regenerated runtime locks.
 - **Evidence (2026-10-29):** [FastEmbed 0.9.1](https://pypi.org/pypi/fastembed/0.9.1/json) requires `pillow<14.0,>=10.3.0` on Python 3.12. 0.9.0 required `pillow<13`. OSV records [PYSEC-2026-4327](https://osv.dev/vulnerability/PYSEC-2026-4327) and [PYSEC-2026-4332](https://osv.dev/vulnerability/PYSEC-2026-4332) as fixed in pillow 13.0.0, along with the image and Arrow advisories previously accepted at 12.3.0. The pip-audit `PILLOW_IGNORES` list is removed. Chromadb CVE-2026-45829 / 45830 / 45831 / 45833 ignores stay.
-- **Prior block:** #1742 failed with `ResolutionImpossible` because fastembed 0.9.0 capped pillow below 13. That cap is gone in 0.9.1. `nemoguardrails==0.24.1` requires `fastembed>=0.2.2`, so 0.9.1 resolves.
+- **Prior block:** #1742 failed with `ResolutionImpossible` because fastembed 0.9.0 capped pillow below 13. That cap is gone in 0.9.1. `nemoguardrails` requires `fastembed>=0.2.2`, so 0.9.1 resolves.
 - **What this is not:** a new exception. A pin below 13.0.0 reopens the assessment. The [text/RAG memo](docs/security-philosophy/pillow-risk-acceptance.md) is the historical record of the retired acceptance, not a live exception.
 
 ### orjson 3.13.0 and pillow 13.0.0 — accepted until 2027-02-01
@@ -121,7 +121,7 @@ Debian image exceptions, when there are any, are encoded only in `.trivyignore.y
 
 | Package | Advisories | Why accepted | What is not proven |
 |---|---|---|---|
-| `orjson` 3.13.0 | CVE-2026-111182, -111186, -111189, -120506 | No first-party import; it arrives through `chromadb`, `langgraph-sdk` and `langsmith` | Whether those libraries' own calls can reach the flaws ([#1887](https://github.com/cgfixit/CyClaw/issues/1887)) |
+| `orjson` 3.13.0 | CVE-2026-111182, -111186, -111189, -120506 | No first-party import; only `chromadb` still requires it. `langgraph-sdk` and `langsmith` moved to `meteorjson`, Trail of Bits' patched fork, in the 2026-12-27 bump | Whether `chromadb`'s own calls can reach the flaws ([#1887](https://github.com/cgfixit/CyClaw/issues/1887)) |
 | `pillow` 13.0.0 | CVE-2026-137940 | The flaw needs an `ImageMath` divide or modulo on image data. CyClaw imports no `PIL` and handles no images | — |
 
 - **Expiry is enforced.** `pip-audit.yml` ignores them only before 2027-02-01.

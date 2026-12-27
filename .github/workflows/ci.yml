@@ -176,7 +176,7 @@ jobs:
           assert importlib.util.find_spec('pip') is None
           assert shutil.which('pip') is None and shutil.which('pip3') is None
           assert not glob.glob('/usr/local/lib/python3.12/ensurepip/_bundled/pip-*.whl')
-          assert certifi.__version__ == '2026.10.19'
+          assert certifi.__version__ == '2026.11.20'
           for name, bundle in [('application', certifi.where()),
                                ('system', '/etc/ssl/certs/ca-certificates.crt')]:
               roots = ssl.create_default_context(cafile=bundle).get_ca_certs(binary_form=True)
@@ -406,7 +406,7 @@ jobs:
       - name: Compare complete wheel dependency metadata
         run: |
           # The checker imports packaging; pin it rather than take whatever build pulled in.
-          python -m pip install "packaging==26.3"
+          python -m pip install "packaging==26.4"
           python scripts/check_lock_contract.py --wheel dist/*.whl
 
       - name: Every [project.scripts] entry point resolves inside the wheel
@@ -426,7 +426,7 @@ jobs:
               metadata_path = next(name for name in names if name.endswith(".dist-info/METADATA"))
               metadata = BytesParser().parsebytes(wheel.read(metadata_path))
           requirements = metadata.get_all("Requires-Dist", [])
-          assert "nemoguardrails==0.24.1" in requirements, requirements
+          assert "nemoguardrails==0.25.0" in requirements, requirements
           assert "guardrails" in metadata.get_all("Provides-Extra", [])
           for required in ("guardrails/verify_install.py", "guardrails/config/config.yml", "guardrails/config/rails.co", "config.yaml"):
               assert required in names, required
