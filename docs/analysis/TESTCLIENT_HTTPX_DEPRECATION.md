@@ -2,7 +2,7 @@
 
 **Status:** warning **filtered** (restored 2026-07-27, re-verified 2026-08-29, see below) · no runtime impact · `httpx2` migration still owed before a future Starlette major
 **Filed:** 2026-06-19 · **Updated:** 2026-10-23
-**Applies to:** `starlette==1.8.0`, `httpx==0.28.1`, `fastapi==0.162.2` (fastapi since #1891, the others since #1744; starlette and httpx are both **direct** pins in `pyproject.toml`, `requirements.txt`, and `constraints.txt` — starlette serves `gate.py`'s five middleware/request/response imports, httpx serves `llm/client.py`). The 2026-08-29 wheel inspection below was against `starlette==1.3.1`; on 2026-10-23 the `testclient.py` shim and its warning message were re-read unchanged in the `1.8.0` (pinned) and `1.9.0` (latest) wheels.
+**Applies to:** `starlette==1.11.2`, `httpx==0.29.0`, `fastapi==0.168.3` (current pins since the 2026-12-27 bump; starlette and httpx are both **direct** pins in `pyproject.toml`, `requirements.txt`, and `constraints.txt` — starlette serves `gate.py`'s five middleware/request/response imports, httpx serves `llm/client.py`). The 2026-08-29 wheel inspection below was against `starlette==1.3.1`; on 2026-10-23 the `testclient.py` shim and its warning message were re-read unchanged in the `1.8.0` (pinned) and `1.9.0` (latest) wheels.
 
 **2026-07-27 regression + fix:** the `filterwarnings` entry described below as "Done
 2026-07-19" was silently dropped as collateral damage by an unrelated commit
@@ -38,11 +38,11 @@ published wheels on that date — none of it is recalled from the earlier entrie
 - **The message-only filter's original reason has lapsed (2026-10-23).** It was scoped that way
   because the conda lane then installed `fastapi=0.115.9` from conda-forge, which resolves
   `starlette<0.46.0`, and starlette 0.4x has no `StarletteDeprecationWarning` class. The conda
-  lane now installs `fastapi==0.162.2` and `starlette==1.8.0` from `environment.yml`'s `pip:`
+  lane now installs `fastapi==0.168.3` and `starlette==1.11.2` from `environment.yml`'s `pip:`
   tail, the same pins as the pip lane, so both lanes carry the class and both fire the warning.
   The message-only filter still works in both lanes and is left as is; a class-qualified filter
   would now parse too, but nothing requires the change.
-- **Classic `httpx` latest is still `0.28.1`** (only `1.0.dev*` pre-releases beyond it), so
+- **Classic `httpx` latest is `0.29.0`** (only `1.0.dev*` pre-releases beyond it), so
   the runtime pin is current and the "do not fix this by bumping `httpx`" rule below stands.
 - **`httpx2` has matured**: latest is `2.12.0`, twelve stable minor releases past the
   "beta/early" state recorded when this note was filed. See Option 3.
@@ -101,11 +101,11 @@ classic `httpx` (1.x / 0.x line) installed instead of `httpx2`.
 We currently pin:
 
 ```
-httpx==0.28.1        # classic httpx, 0.x line; direct pin (serves llm/client.py)
-starlette==1.8.0     # direct pin; fastapi==0.162.2 on the same pip path
+httpx==0.29.0        # classic httpx, 0.x line; direct pin (serves llm/client.py)
+starlette==1.11.2     # direct pin; fastapi==0.168.3 on the same pip path
 ```
 
-`httpx==0.28.1` is the classic line, so the warning fires. `httpx2` exists on PyPI
+`httpx==0.29.0` is the classic line, so the warning fires. `httpx2` exists on PyPI
 (`2.0.0b1 … 2.4.0` available when this note was filed; `2.12.0` as of 2026-08-29).
 
 ---
@@ -144,7 +144,7 @@ warning is not silently ignored until it becomes a hard break.
    lane installed `fastapi=0.115.9` → starlette 0.4x, where that class does not exist, and pytest
    resolves filter categories at startup — a class-qualified filter failed the whole lane with
    `AttributeError` before any test ran (observed 2026-07-19). Since then the conda lane
-   (`conda-ci.yml`) pip-installs `starlette==1.8.0` like the pip lane (`environment.yml`'s `pip:` tail);
+   (`conda-ci.yml`) pip-installs `starlette==1.11.2` like the pip lane (`environment.yml`'s `pip:` tail);
    message-only parses in both.
 
 3. **Migrate the test client to `httpx2`.** Add `httpx2` to the test/dev requirements so
@@ -158,7 +158,7 @@ warning is not silently ignored until it becomes a hard break.
      `try: import httpx2 as httpx` / `except ModuleNotFoundError: import httpx`. The two are
      different top-level modules from different distributions, so installing `httpx2` flips
      the test client over automatically while `llm/client.py`'s `import httpx` keeps
-     resolving to classic `httpx==0.28.1` untouched. No resolver verification needed — the
+     resolving to classic `httpx==0.29.0` untouched. No resolver verification needed — the
      real cost is the next bullet.
    - Any direct `httpx`-typed assertions in the **12** files that import `TestClient`
      (status codes, JSON bodies, response attributes) must be re-checked against the
@@ -183,7 +183,7 @@ Before the next Starlette **major** bump: **Option 3** — add `httpx2` for the 
 re-validate the 12 files that import `TestClient` (see "Where the TestClient is used"). Two
 things about spotting that trigger, verified 2026-08-29:
 
-- `starlette==1.8.0` is a direct pin dependabot tracks (no `ignore` entry for it — only numpy
+- `starlette==1.11.2` is a direct pin dependabot tracks (no `ignore` entry for it — only numpy
   is ignored), so a 2.x bump **will** get a PR. But `.github/dependabot.yml` groups the whole
   pip ecosystem (`pip-all`, `patterns: ["*"]`, `open-pull-requests-limit: 4`), so the bump
   arrives **buried inside a grouped multi-dependency PR**, not as a standalone
@@ -194,7 +194,7 @@ things about spotting that trigger, verified 2026-08-29:
   1.x line still ships it (confirmed through 1.9.0, 2026-10-23), and the migration's real cost is
   re-validating 12 test files with no forcing event yet.
 
-Do **not** "fix" this by bumping the runtime `httpx==0.28.1` pin — that pin serves `llm/client.py`,
+Do **not** "fix" this by bumping the runtime `httpx==0.29.0` pin — that pin serves `llm/client.py`,
 not the test client, and changing it has nothing to do with the warning.
 
 ---

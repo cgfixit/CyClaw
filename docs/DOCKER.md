@@ -6,7 +6,7 @@ This document is the operator guide for running CyClaw from the published contai
 image. It does **not** replace [`setup-guide.md`](../setup-guide.md) (native install)
 or [`docs/THREAT_MODEL.md`](./THREAT_MODEL.md) (threat scope).
 
-The image includes `nemoguardrails==0.24.1`. The Dockerfile's builder stage runs
+The image includes `nemoguardrails==0.25.0`. The Dockerfile's builder stage runs
 `pip check` and then uninstalls pip. The runtime stage then runs
 `python -m guardrails.verify_install` as the runtime user, with build
 networking disabled. A failed dependency, engine or allow/refuse check stops

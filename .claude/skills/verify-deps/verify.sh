@@ -44,10 +44,10 @@ _mktree() {
   echo "$d"
 }
 a="$(_mktree)"
-sed -i.bak 's/^httpx==0.28.1/httpx==0.20.0/' "$a/requirements.txt"
+sed -i.bak 's/^httpx==0.29.0/httpx==0.20.0/' "$a/requirements.txt"
 out="$(python3 "$extractor" --repo-root "$a" 2>&1)"; rc=$?
 rm -rf "$a"
-if [ "$rc" -ne 0 ] || ! echo "$out" | grep -q "DRIFT  httpx: requirements.txt==0.20.0 vs constraints.txt==0.28.1"; then
+if [ "$rc" -ne 0 ] || ! echo "$out" | grep -q "DRIFT  httpx: requirements.txt==0.20.0 vs constraints.txt==0.29.0"; then
   echo "mutation (requirements.txt drift): FAIL — expected exit 0 + DRIFT line, got rc=$rc" >&2
   echo "$out" >&2
   exit 1
@@ -56,10 +56,10 @@ echo "mutation (requirements.txt drift): PASS (DRIFT reported, reporting-only so
 
 # 2b. Mutation: drift requirements-test.txt's pytest pin away from constraints.txt.
 a2="$(_mktree)"
-sed -i.bak 's/^pytest==9.1.1/pytest==8.0.0/' "$a2/requirements-test.txt"
+sed -i.bak 's/^pytest==9.2.0/pytest==8.0.0/' "$a2/requirements-test.txt"
 out="$(python3 "$extractor" --repo-root "$a2" 2>&1)"; rc=$?
 rm -rf "$a2"
-if [ "$rc" -ne 0 ] || ! echo "$out" | grep -q "DRIFT  pytest: requirements-test.txt==8.0.0 vs constraints.txt==9.1.1"; then
+if [ "$rc" -ne 0 ] || ! echo "$out" | grep -q "DRIFT  pytest: requirements-test.txt==8.0.0 vs constraints.txt==9.2.0"; then
   echo "mutation (requirements-test.txt drift): FAIL — expected exit 0 + DRIFT line, got rc=$rc" >&2
   echo "$out" >&2
   exit 1
@@ -110,8 +110,8 @@ echo "env drift mutation (E1 split tool pin): PASS (exit 2)"
 #    the BASE surface. Also asserts the comment-vs-requirement distinction —
 #    requirements.txt mentions extras in prose and must not trip on that.
 d="$(mktemp -d)"
-printf '# deepagents lives in its optional extra, not here\nhttpx==0.28.1\n' > "$d/requirements.txt"
-printf 'pytest==9.1.1\n' > "$d/requirements-test.txt"
+printf '# deepagents lives in its optional extra, not here\nhttpx==0.29.0\n' > "$d/requirements.txt"
+printf 'pytest==9.2.0\n' > "$d/requirements-test.txt"
 printf 'COPY pyproject.toml constraints.txt requirements.txt ./\nCOPY locks/requirements-lock-linux.txt locks/requirements-torch-lock-linux.txt locks/\nRUN pip install --no-cache-dir --require-hashes --no-deps -r locks/requirements-torch-lock-linux.txt --index-url https://download.pytorch.org/whl/cpu && pip install --no-cache-dir --require-hashes -r locks/requirements-lock-linux.txt\n' > "$d/Dockerfile"
 out="$(python3 "$drift" --repo-root "$d" 2>&1)"; rc=$?
 if [ "$rc" -ne 0 ]; then
@@ -133,7 +133,7 @@ e="$(_mktree)"
 sed -i.bak '/^httpx==/d' "$e/constraints.txt"
 out="$(python3 "$extractor" --repo-root "$e" --strict 2>&1)"; rc=$?
 rm -rf "$e"
-if [ "$rc" -ne 2 ] || ! echo "$out" | grep -q "DRIFT  httpx: requirements.txt==0.28.1 missing from constraints.txt"; then
+if [ "$rc" -ne 2 ] || ! echo "$out" | grep -q "DRIFT  httpx: requirements.txt==0.29.0 missing from constraints.txt"; then
   echo "strict mutation (requirements missing constraint): FAIL - expected exit 2 + DRIFT line, got rc=$rc" >&2
   echo "$out" >&2
   exit 1

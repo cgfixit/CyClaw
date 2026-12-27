@@ -68,7 +68,7 @@ jobs:
         with:
           python-version: '3.12'
           cache: 'pip'
-          # pytest comes from the hashed test lock (pytest==9.1.1). Paths are
+          # pytest comes from the hashed test lock (pytest==9.2.0). Paths are
           # workspace-root relative, not the job working-directory.
           cache-dependency-path: |
             locks/requirements-test-lock-linux.txt
