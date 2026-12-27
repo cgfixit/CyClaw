@@ -72,7 +72,11 @@ python -m retrieval.indexer                      # once; without this, /query is
 python gate.py                                   # http://127.0.0.1:8787
 ```
 
-CI checks every lock group against recorded inputs and hashes, and checks wheel dependency metadata. Refresh on arm64 macOS (your Mac, or the hosted runner in `refresh-locks.yml`) with the [maintained lock scripts](setup-guide.md#lock-freshness-and-refresh-failures); generation failures leave tracked locks unchanged.
+CI checks every lock group against recorded inputs and hashes in
+`dependency-readiness`. For [Dependabot pip proposals](locks/README.md#dependabot),
+refresh stale locks before expecting wheel and editable-install checks.
+Use the [maintained lock scripts](setup-guide.md#lock-freshness-and-refresh-failures)
+on arm64 macOS or the hosted runner in `refresh-locks.yml`.
 
 **Windows** uses the same pins with the `-windows` lock files
 (`py -3.12 -m venv .venv`, `.\.venv\Scripts\Activate.ps1`):

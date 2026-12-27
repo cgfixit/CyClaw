@@ -9,7 +9,8 @@ separately govern merge blocking. Preserve required job names.
 
 | File | What it checks | When it runs |
 | --- | --- | --- |
-| [ci.yml](ci.yml) | Main Python 3.12 test/coverage matrix: Ubuntu 26.04 (the `ubuntu-latest` leg is pinned to `ubuntu-26.04`, #1811), Ubuntu 22.04, Windows, Apple Silicon macOS. Also checks workflow security, invariants, dotenv, docs/locks, wheels, Docker, retrieval, mock-model HTTP, and Postgres. Skill smoke matrix is advisory. | Main pushes and PRs; dependency review is PR-only. |
+| [ci.yml](ci.yml) | Python 3.12 tests and coverage on Ubuntu 26.04 (`ubuntu-latest`, #1811), Ubuntu 22.04, Windows and Apple Silicon macOS. Also checks workflow security, invariants, dotenv, docs, lock readiness, wheels, Docker, retrieval, mock-model HTTP and Postgres. Skill smoke checks are advisory. | Main pushes and PRs. Dependency review runs on PRs. |
+| [dependabot-preflight.yml](dependabot-preflight.yml) | Identifies stale, manifest-only pip proposals. See [Dependabot checks](#dependabot-checks). | Called by CI, Conda and pip-audit with read-only access. |
 | [conda-ci.yml](conda-ci.yml) | Distinct Conda install surface from root [`environment.yml`](../../environment.yml), dependency consistency, pytest coverage. Final sandbox smoke is advisory. | Main pushes and PRs. |
 | [lint.yml](lint.yml) | Ruff F/B/S blocks; broader Ruff and changed-file flake8/WPS report advisory findings. | Main/vendor branch pushes and PRs to `main` or `cc`. |
 | [script-lint.yml](script-lint.yml) | ShellCheck for every tracked `*.sh` and the `.githooks` bash hooks; Windows PowerShell PSScriptAnalyzer for `powershell/*.ps1`. Findings fail the jobs. | Main/vendor branch pushes and PRs to `main` or `cc`. |
@@ -18,6 +19,25 @@ separately govern merge blocking. Preserve required job names.
 | [numbat-rules.yml](numbat-rules.yml) | Known-bad/clean fixtures, emitted stream schema, pre-action rules, and CEL evaluation. | Main pushes/PRs, excluding changes only to `docs/` or `.claude/`. |
 | [lora-finetune.yml](lora-finetune.yml) | The separate fine-tune kit's mocked tests and dry-run control flow; no GPU or training. | Kit/workflow changes on main/vendor branches and PRs to `main` or `cc`. |
 | [pr-template-check.yml](pr-template-check.yml) | PR title/branch/body structure, including merge-order note and final ELI5 timestamp. | PR lifecycle/body edits targeting `main` or `cc`; Dependabot is exempt. |
+
+## Dependabot checks
+
+The PR template check exempts Dependabot. Actions and container updates
+still get their normal CI. Only a same-repository `dependabot/pip/` PR
+authored and triggered by GitHub's Dependabot account can defer work.
+The preflight matches both merge parents and the file count to the event.
+It accepts only modifications to `constraints.txt`, `pyproject.toml`,
+`requirements.txt` and `requirements-test.txt` with confirmed lock drift.
+Missing evidence, a human update or rerun, additional files or current
+locks keep the full job set.
+
+For an incomplete proposal, **dependency-readiness** fails with the lock
+error and checks the other pins with dep-guard. CI defers wheel packaging,
+Conda, editable installs and the duplicate sandbox and dep-guard self-tests.
+All four required platform tests, invariant and dotenv guards, dependency
+review, NeMo, telemetry checks and security scans keep their coverage.
+The platform tests can still fail on stale locks. Follow the
+[lock refresh instructions](../../locks/README.md#dependabot) before merging.
 
 ## Security scans
 
@@ -31,7 +51,7 @@ Accepted dependency risks live in root [`SECURITY.md`](../../SECURITY.md).
 | [devskim.yml](devskim.yml) | Microsoft DevSkim source-pattern scan. | Main pushes/PRs, weekly, or manual. Findings are uploaded and retained as SARIF artifacts. |
 | [gitleaks.yml](gitleaks.yml) | Secrets in Git history/PR changes. | Main pushes/PRs, weekly, or manual. Detected secrets fail. |
 | [osv-scanner.yml](osv-scanner.yml) | Resolved dependency locks via Google's reusable OSV workflows. | Main pushes/PRs, weekly, or manual. PR-introduced vulnerabilities block; full scans report. |
-| [pip-audit.yml](pip-audit.yml) | Six OS/install-profile checks, then base/test and optional-extra CVE audits. | Dependency/config/workflow changes, daily, or manual. Install failures and unaccepted findings fail. |
+| [pip-audit.yml](pip-audit.yml) | Three OSes with locked and editable installs, then base/test and optional-extra CVE audits. [Stale pip proposals](#dependabot-checks) retain the locked installs and run both audit jobs even if those installs fail. | Dependency/config/workflow changes, daily, or manual. Install failures and unaccepted findings fail. |
 | [semgrep.yml](semgrep.yml) | Python/OWASP source-rule scans. | Main pushes, PRs to main, weekly, or manual. Findings go to code scanning. |
 | [trivy.yml](trivy.yml) | Filesystem dependencies and a built Docker image. | Main pushes, PRs to main, weekly, or manual. Findings go to code scanning; image builds are conditional on changed paths for PRs. |
 | [dismissal-comments.yml](dismissal-comments.yml) | New code-scanning dismissals that have no written rationale (root `SECURITY.md`, issue #1779). Read-only `security-events: read`. | Weekly or manual. It reports gaps but does not block dismissals. Gaps fail the run, and an API/auth error is reported separately. |

@@ -1,0 +1,52 @@
+# Only classify the proposal here. ci.yml independently enforces the complete
+# lock contract, including when this workflow is skipped or fails.
+name: Dependabot pip preflight
+
+on:
+  workflow_call:
+    outputs:
+      defer:
+        description: "true only for an automated manifest-only pip proposal with stale locks"
+        value: ${{ jobs.classify.outputs.defer }}
+
+permissions:
+  contents: read
+
+jobs:
+  classify:
+    name: Check Dependabot pip proposal
+    # GitHub.com's Dependabot app account must both author and trigger the PR.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.sender.id == 49699333 &&
+      github.event.sender.type == 'Bot' &&
+      github.triggering_actor == github.event.sender.login &&
+      github.event.pull_request.user.id == 49699333 &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.user.type == 'Bot' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'dependabot/pip/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      defer: ${{ steps.proposal.outcome == 'success' && steps.proposal.outputs.defer || 'false' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Match the event to the checked-out merge and check its locks
+        id: proposal
+        env:
+          PARENTS: ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }}
+          FILE_COUNT: ${{ github.event.pull_request.changed_files }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The merge's first-parent diff is the change CI actually tests.
+          # Missing, partial or mixed diffs must never earn a deferral.
+          [[ "$(git show -s --format=%P HEAD)" == "$PARENTS" ]] || exit 0
+          git diff --no-renames --name-status -z HEAD^1 HEAD | python -m scripts.dependabot_preflight

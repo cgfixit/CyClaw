@@ -108,17 +108,17 @@ Three limits:
 
 ## Dependabot
 
-`.github/dependabot.yml` lets Dependabot edit only the manifests (monthly for
-pip, with `locks/**` excluded, and a 7-day release cooldown that security
-updates skip) and never a hashed lock, because it cannot run
-the refresh scripts. A Dependabot pip PR is therefore a shopping list, not a
-merge candidate: it stays red on the lock contract until the regenerated
-locks are pushed onto the same branch, either from the Mac (run the owning
-refresh script) or from the `refreshed-locks` artifact that
-`refresh-locks.yml` attaches to the PR's own run. Major updates form a separate group from
-minor/patch updates. Torch and the Pydantic pair are excluded from automatic
-updates; inspect the current Dependabot configuration for the remaining
-compatibility limits.
+The monthly [pip configuration](../.github/dependabot.yml) excludes `locks/**`
+and groups major updates separately. Security updates skip the seven-day
+cooldown. Torch and the Pydantic pair stay under manual control.
+
+When **dependency-readiness** fails on a [manifest-only proposal](../.github/workflows/README.md#dependabot-checks),
+check `environment.yml` and the matching `scripts/ci-lock-inputs/` files
+before refreshing. A resolver conflict needs a pin decision. A successful
+hosted refresh only produces a patch. Review it against the same inputs,
+or regenerate both affected sets on your Mac. Commit the locks and their
+input records together with the reconciled pins. That update restores the
+full CI checks, including wheel, Conda and editable installs.
 
 ## Checks
 

@@ -13,6 +13,7 @@ Current guides, dated evidence, and proposals. Code outranks prose;
 | `../INVARIANTS.md` (repo root) | Which guarantee is enforced by code vs. convention, and the test pinning each. |
 | `changelog.txt` | Change history over time. |
 | `GITHOOKS.md` | Tracked hook setup, commit/push blocks, operator overrides, private patterns, and reuse. |
+| [Workflow guide](../.github/workflows/README.md#dependabot-checks) and [lock maintenance](../locks/README.md#dependabot) | Which checks run on automated dependency proposals and how to complete a lock refresh. |
 
 ## Subsystem deep-dives
 

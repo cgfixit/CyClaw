@@ -21,6 +21,8 @@ on:
       - 'locks/requirements-lock-*.txt'
       - 'locks/requirements-*-lock-*.txt'
       - 'scripts/ci-lock-inputs/**'
+      - 'scripts/dependabot_preflight.py'
+      - '.github/workflows/dependabot-preflight.yml'
       - '.github/workflows/pip-audit.yml'
       - 'guardrails/**'
       - 'config.yaml'
@@ -33,6 +35,8 @@ on:
       - 'locks/requirements-lock-*.txt'
       - 'locks/requirements-*-lock-*.txt'
       - 'scripts/ci-lock-inputs/**'
+      - 'scripts/dependabot_preflight.py'
+      - '.github/workflows/dependabot-preflight.yml'
       - '.github/workflows/pip-audit.yml'
       - 'guardrails/**'
       - 'config.yaml'
@@ -54,7 +58,13 @@ env:
   PIP_RETRIES: "10"
 
 jobs:
+  preflight:
+    name: Install preflight
+    uses: ./.github/workflows/dependabot-preflight.yml
+
   verify-install:
+    needs: preflight
+    if: ${{ !cancelled() }}
     name: verify-install (${{ matrix.os }}, ${{ matrix.profile }})
     # Match the explicit 26.04 runtime qualification without renaming existing checks (#1777).
     runs-on: ${{ matrix.os == 'ubuntu-latest' && 'ubuntu-26.04' || matrix.os }}
@@ -63,7 +73,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        profile: [requirements, editable]
+        # Keep verifying all three locked installs. Editable metadata cannot
+        # match those locks until the Dependabot pins have been integrated.
+        profile: ${{ fromJSON(needs.preflight.outputs.defer == 'true' && '["requirements"]' || '["requirements","editable"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -183,7 +195,9 @@ jobs:
           python -m guardrails.verify_install
 
   scan:
-    needs: verify-install
+    needs: [preflight, verify-install]
+    # Audit even if a stale proposal's remaining install checks fail.
+    if: ${{ !cancelled() && (needs.verify-install.result == 'success' || needs.preflight.outputs.defer == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -328,7 +342,8 @@ jobs:
     # them separate means a resolution problem in an optional stack cannot mask
     # or block the base-runtime audit that actually gates every install.
     name: scan-optional (extras CVE scan)
-    needs: verify-install
+    needs: [preflight, verify-install]
+    if: ${{ !cancelled() && (needs.verify-install.result == 'success' || needs.preflight.outputs.defer == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
