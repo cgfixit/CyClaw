@@ -265,6 +265,48 @@ jobs:
         # real gate on the six invariants it exists to enforce.
         run: python3 .claude/skills/invariant-guard/check_invariants.py
 
+  preflight:
+    name: Wheel and skill preflight
+    uses: ./.github/workflows/dependabot-preflight.yml
+
+  dependency-readiness:
+    name: dependency-readiness
+    needs: preflight
+    # A skipped classifier is the normal case. Run the gate on every candidate.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Check complete lock inputs and outputs (blocking)
+        id: locks
+        run: python scripts/check_lock_contract.py
+      - name: Explain the pending refresh and check the other install profiles
+        if: ${{ failure() && steps.locks.outcome == 'failure' && needs.preflight.outputs.defer == 'true' }}
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          ## Dependabot pip proposal needs refreshed locks
+
+          Check the lock error and dep-guard diagnostics. Align `environment.yml`
+          and any affected `scripts/ci-lock-inputs/` pins. Resolve conflicts in
+          **Refresh hashed locks**, review the `refreshed-locks` patch for the
+          updated inputs and commit the complete change to run full CI.
+
+          The wheel, Conda, editable installs and duplicate sandbox run are
+          deferred. The four required platform tests still check the committed
+          tree and can fail on the same mismatch. Scans of existing locks
+          cannot certify packages that have not been locked yet.
+
+          EOF
+          set -o pipefail
+          python .claude/skills/dep-guard/check_deps.py --strict |
+            awk '/^  (FAIL|WARN) / { print "    " $0 >> ENVIRON["GITHUB_STEP_SUMMARY"] } { print }'
+
   doc-sync:
     name: doc-sync
     runs-on: ubuntu-latest
@@ -281,8 +323,6 @@ jobs:
           python-version: '3.12'
       - name: Install checker dependency
         run: python -m pip install --require-hashes -r locks/requirements-ci-yaml-lock-linux.txt
-      - name: Check complete lock inputs and outputs (blocking)
-        run: python scripts/check_lock_contract.py
       - name: Check documentation contracts (blocking)
         run: python .claude/skills/doc-sync/doc_sync.py
       - name: Verify drift detection (blocking)
@@ -321,6 +361,8 @@ jobs:
         run: bash .claude/skills/dotenv-guard/verify.sh
 
   packaging:
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.outputs.defer != 'true' }}
     # Validates the artifact a REAL USER installs -- the built wheel -- which
     # nothing else in CI touches. python-publish.yml builds it only on
     # `release: published` and uploads straight to PyPI with no install or
@@ -1353,7 +1395,8 @@ jobs:
 
   # ==============================================================================
   # Skill verification matrix.
-  # Runs every .claude/skills/*/verify.sh and smoke.sh in parallel.
+  # Runs skill verification in parallel, except the two redundant checks
+  # identified by the Dependabot preflight below.
   # Advisory (the job below is continue-on-error): environment-heavy e2e
   # smokes must not gate merges. invariant-guard is its own blocking job.
   # ==============================================================================
@@ -1362,6 +1405,8 @@ jobs:
   # skill list as an output, then the matrix job consumes it via `needs`.
   discover-skills:
     name: discover-skills
+    needs: preflight
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -1374,11 +1419,18 @@ jobs:
 
       - name: Discover skills and dependency profiles
         id: discover
+        env:
+          DEFER: ${{ needs.preflight.outputs.defer }}
         run: |
           set -o pipefail
           SKILLS=$(find .claude/skills -maxdepth 1 -mindepth 1 -type d | sort | while read -r d; do
             if [ -f "$d/verify.sh" ] || [ -f "$d/smoke.sh" ]; then
               skill=$(basename "$d")
+              # dependency-readiness reports dep-guard directly. The sandbox
+              # would repeat the lock errors from the required test matrix.
+              if [[ "$DEFER" == true && ( "$skill" == CyClaw-Sandbox || "$skill" == dep-guard ) ]]; then
+                continue
+              fi
               case "$skill" in
                 CyClaw-Sandbox|index-doctor) profile=heavy ;;
                 config-guard|doc-sync|injection-redteam) profile=yaml ;;
@@ -1421,7 +1473,9 @@ jobs:
     # new measurements showing the trade has changed.
     needs: discover-skills
     # Skip cleanly when no skill ships a verify/smoke script (empty matrix).
-    if: needs.discover-skills.outputs.has_skills == 'true'
+    if: >-
+      !cancelled() && needs.discover-skills.result == 'success' &&
+      needs.discover-skills.outputs.has_skills == 'true'
     # The scripts have explicit dependency profiles. Only CyClaw-Sandbox and
     # index-doctor need the full retrieval/runtime stack; config-guard, doc-sync,
     # and injection-redteam need PyYAML; the remaining verifiers are stdlib/shell.

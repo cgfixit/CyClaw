@@ -22,7 +22,13 @@ env:
   PIP_RETRIES: "10"
 
 jobs:
+  preflight:
+    name: Conda preflight
+    uses: ./.github/workflows/dependabot-preflight.yml
+
   ci:
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.outputs.defer != 'true' }}
     # The Linux leg keeps its pre-matrix check name "ci (3.12)" so a required
     # status check on it is not orphaned by the new os axis.
     name: ${{ matrix.os == 'ubuntu-22.04' && format('ci ({0})', matrix.python-version) || format('ci ({0}, {1})', matrix.os, matrix.python-version) }}

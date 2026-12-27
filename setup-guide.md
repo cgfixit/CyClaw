@@ -1155,7 +1155,7 @@ results are hints, not a complete or live reachability map.
 
 Checksums use canonical LF text so Windows Git line-ending conversion is not drift.
 
-`python scripts/check_lock_contract.py` checks all 19 runtime, Torch, test,
+`python scripts/check_lock_contract.py` checks all runtime, Torch, test,
 CI-tool and extra locks against their direct inputs and every applicable exact
 constraint. Committed input/output SHA-256 records fail CI when an input
 (`pyproject.toml` dependency tables, `constraints.txt`, a requirements input or
@@ -1172,7 +1172,10 @@ input/output record. Unsupported hosts and resolver failures
 leave tracked locks unchanged. Ordinary publication errors roll back; abrupt
 process termination or machine failure is not a multi-file filesystem transaction
 and is detected by the freshness check. Re-run refresh after such an interruption.
-The wheel CI job separately compares every base `Requires-Dist` entry, including
+CI reports the lock check as `dependency-readiness`. On an incomplete
+[Dependabot pip proposal](locks/README.md#dependabot), refresh the locks
+to restore the deferred install checks. The wheel CI job separately
+compares every base `Requires-Dist` entry, including
 extras and platform markers, with `pyproject.toml`; preinstalling locks and using
 `--no-deps` cannot hide a missing wheel dependency.
 

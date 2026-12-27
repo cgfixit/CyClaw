@@ -312,9 +312,10 @@ bash .claude/skills/verify-deps/verify.sh
 Pure stdlib, no install needed. It runs both scripts on the clean tree (exit
 0, with `--strict` too; the E3 assertion is on the exit code, not a warning
 count, so a future undeclared transitive surfaces as a warning to read) and
-fails closed on missing pin files (exit 3), then a mutation per rule, each
-asserting exit 2: a `requirements*.txt` pin drifting from `constraints.txt`
-(and its `--strict` rejection), the same tool pinned at two versions in two
+fails closed on missing pin files (exit 3). Synthetic pins in temporary
+copies exercise both requirements files independently of current versions.
+Reporting mode prints the mismatch and exits 0. With `--strict`, a missing
+constraint must exit 2. Other mutations cover the same tool pinned at two versions in two
 workflow files (E1 — the drift class nothing else in the repo can see), an
 extras-only package leaking into `requirements.txt` (E4, preceded by a
 negative test that the same name in a *comment* does not trip it), a
