@@ -63,6 +63,8 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MOCK_MODEL = "qwen3.8:27b-mlx"
+# A cold local model loads first; this outlasts api.graph_timeout_sec (780).
+LIVE_QUERY_TIMEOUT = 800
 LIVE_OLLAMA = "http://127.0.0.1:11434"  # models.local_llm.base_url in the shipped config
 # From tests/ci_rag_smoke.py: an asserted off-topic miss and an asserted
 # answerable probe on data/corpus/cyclaw_overview.md.
@@ -403,8 +405,7 @@ def check_queries(res: Results, base: str, mock_logs: list[Path] | None) -> dict
     )
 
     before = sum(_chat_calls(path) for path in mock_logs or [])
-    # A cold local model loads first; 800s outlasts api.graph_timeout_sec (780).
-    reply = client.request("POST", "/query", body={"query": RAG_QUERY}, timeout=800 if live else 600)
+    reply = client.request("POST", "/query", body={"query": RAG_QUERY}, timeout=LIVE_QUERY_TIMEOUT if live else 600)
     payload = reply.json() or {}
     expected["rag_query"] += reply.status == 200 and payload.get("needs_confirm") is False
     answer = str(payload.get("answer") or "")
@@ -712,9 +713,18 @@ def main(argv: list[str] | None = None) -> int:
                 f"{smoke_kind}-smoke",
                 smoke,
                 repo,
-                child_env(keep_key=True, extra={"PORT": str(args.gateway_port), "PYTHON": sys.executable}),
+                child_env(
+                    keep_key=True,
+                    extra={
+                        "PORT": str(args.gateway_port),
+                        "PYTHON": sys.executable,
+                        # The smoke asks the model first, so it pays for a cold load.
+                        "SMOKE_MAX_TIME": str(LIVE_QUERY_TIMEOUT if args.live_ollama else 30),
+                    },
+                ),
                 runtime_dir,
-                timeout=900,
+                # Up to three smoke requests reach the model.
+                timeout=3 * LIVE_QUERY_TIMEOUT + 300 if args.live_ollama else 900,
             )
             print_log(log, tail=100)
             res.check(f"{smoke_kind} smoke script", rc == 0, f"exit {rc}")

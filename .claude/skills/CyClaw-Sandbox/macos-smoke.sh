@@ -16,7 +16,9 @@
 #   bash .claude/skills/CyClaw-Sandbox/macos-smoke.sh
 #
 # Env: PORT (default 8787), PYTHON (default python3),
-#      CYCLAW_API_KEY (Bearer for gated routes).
+#      CYCLAW_API_KEY (Bearer for gated routes),
+#      SMOKE_MAX_TIME (seconds per request, default 30; a real model that
+#      still has to load needs more).
 #
 # Coverage gap (documented choice, not an oversight): of the two gate.py
 # /ops/* endpoints, only /ops/fsconnect's "status" action is exercised below
@@ -54,7 +56,7 @@ http() {
   shift 2
   local tmp
   tmp=$(mktemp) || return 1
-  HTTP_CODE=$(curl -sS -o "$tmp" -w "%{http_code}" --max-time 30 \
+  HTTP_CODE=$(curl -sS -o "$tmp" -w "%{http_code}" --max-time "${SMOKE_MAX_TIME:-30}" \
     -X "$method" "$url" "$@" || true)
   HTTP_BODY=$(cat "$tmp")
   rm -f "$tmp"
