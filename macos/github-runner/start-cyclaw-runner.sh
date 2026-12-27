@@ -19,7 +19,11 @@
 #
 # Options:
 #   --mock         use the test model server instead of this Mac's Ollama
-#   --ref BRANCH   test a branch of cgfixit/CyClaw instead of main
+#
+# It runs main and nothing else. The job runs as you, and the throwaway home it
+# uses is not a sandbox, so a branch nobody has merged must not get here: bots
+# can push branches to this repository too. Pull requests run the same steps on
+# GitHub's hosted Mac instead.
 #
 # WHY THE GUARD: CyClaw is a public repository, so a stranger's pull request
 # can ask for a self-hosted runner, and that job would run as you. Two things
@@ -48,11 +52,9 @@ LOCK="$BASE/.running"
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 
 model="ollama"
-ref="main"
 while [ $# -gt 0 ]; do
   case "$1" in
     --mock) model="mock"; shift ;;
-    --ref) ref="${2:?--ref requires a branch name}"; shift 2 ;;
     -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (try --help)" >&2; exit 2 ;;
   esac
@@ -139,10 +141,10 @@ registration="$(api -X POST "repos/$REPO/actions/runners/generate-jitconfig" \
 IFS=$'\t' read -r runner_id jit_config <<< "$registration"
 
 dispatched="$(api -X POST "repos/$REPO/actions/workflows/$WORKFLOW/dispatches" \
-  -f ref="$ref" -F return_run_details=true \
+  -f ref=main -F return_run_details=true \
   -f "inputs[runner_label]=$label" -f "inputs[model]=$model" \
   --jq '[.workflow_run_id, .html_url] | @tsv')" \
-  || die "could not start $WORKFLOW on $ref. It has to be on main before GitHub will start it."
+  || die "could not start $WORKFLOW. It has to be on main before GitHub will start it."
 IFS=$'\t' read -r run_id run_url <<< "$dispatched"
 case "$run_id" in ''|*[!0-9]*) run_id=""; die "GitHub returned no run id for the dispatch." ;; esac
 
@@ -169,7 +171,7 @@ chmod 700 "$GUARD"
 
 # --------------------------------------------------------------- 5. one job
 say "run: $run_url"
-say "model: $model   branch: $ref"
+say "model: $model   branch: main"
 say "Keep this window open until the run ends. Closing it cancels the run."
 (
   # Only these variables reach the job: not your tokens or API keys.

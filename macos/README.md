@@ -213,7 +213,8 @@ install -m 755 macos/github-runner/start-cyclaw-runner.* ~/Github-Runners/cyclaw
 Then double-click `~/Github-Runners/cyclaw/start-cyclaw-runner.command` each
 time you want a run. You can move the `.command` file to the Desktop; the `.sh`
 stays where it is. From a shell, `start-cyclaw-runner.sh` takes `--mock` (no
-Ollama needed) and `--ref BRANCH` (test a branch instead of `main`).
+Ollama needed). It only ever runs `main`: the job runs as you, and the throwaway
+home is not a sandbox, so unmerged branches stay on GitHub's hosted Mac.
 
 You need an Apple Silicon Mac, Python 3.12, Ollama serving the model named in
 `config.yaml`, and `gh auth login` as an admin of the repository. The workflow

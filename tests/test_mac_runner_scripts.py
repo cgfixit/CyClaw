@@ -169,9 +169,17 @@ def test_a_failed_check_registers_nothing(mac: Mac, env: dict[str, str], message
 
 @_posix_only
 def test_mock_works_without_ollama_and_a_failed_run_is_a_failed_exit(mac: Mac) -> None:
-    done = mac.start("--mock", "--ref", "claude/x", STUB_NO_OLLAMA="1", STUB_RESULT="failure")
+    done = mac.start("--mock", STUB_NO_OLLAMA="1", STUB_RESULT="failure")
     assert done.returncode == 1 and "result: failure" in done.stdout
-    assert "inputs[model]=mock" in mac.gh_calls() and "ref=claude/x" in mac.gh_calls()
+    assert "inputs[model]=mock" in mac.gh_calls()
+
+
+@_posix_only
+def test_only_main_can_run_on_the_mac(mac: Mac) -> None:
+    """The job runs as the operator, so an unmerged branch must not reach it."""
+    done = mac.start("--ref", "claude/x")
+    assert done.returncode == 2 and "unknown option" in done.stderr
+    assert mac.gh_calls() == ""
 
 
 @_posix_only
