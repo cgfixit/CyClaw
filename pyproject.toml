@@ -17,7 +17,7 @@ dependencies = [
     "chromadb==1.5.9",  # CVE-2026-45829 (Critical pre-auth RCE; no upstream patch). Risk accepted ONLY for local/offline air-gapped use via PersistentClient (embedded mode, path from config.yaml). No HttpClient, no trust_remote_code. See SECURITY.md + pip-audit workflow.
     # Already pulled by Chroma/kubernetes/requests-oauthlib; patch every install surface.
     "oauthlib==4.0.1",
-    "sentence-transformers==6.1.0",
+    "sentence-transformers==6.2.0",
     # Public release admits the platform build; CPU selection stays in the install recipe.
     "torch==2.14.1",
     # huggingface_hub and starlette are imported directly by first-party source
@@ -29,7 +29,7 @@ dependencies = [
     # excluded from that resolution only because its CPU wheel index was
     # unreachable in the verifying sandbox -- torch shares no dependency with
     # either package, so the resolution is unaffected).
-    "huggingface-hub==1.32.0",
+    "huggingface-hub==2.4.0",
     # onnxruntime arrives unconditionally via chromadb (which asks only for
     # >=1.14.1, with no extra marker), so this narrows a dependency that is
     # already always installed rather than adding an optional one. It is

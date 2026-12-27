@@ -174,7 +174,8 @@ LAST_VERIFIED_VENDOR_PINS = {
     # LOCAL_RANK and the CODECARBON_LOG_LEVEL guard are otherwise unchanged.
     # Category 5 therefore still holds -- all hub traffic flows through
     # huggingface-hub, which carries its own category-1 and category-3 rows.
-    "sentence-transformers": "6.1.0",
+    # 6.1.0 -> 6.2.0, 2026-12-27, wheels diffed: telemetry and offline names unchanged.
+    "sentence-transformers": "6.2.0",
     # Not a pyproject direct pin -- lives in constraints.txt (a runtime
     # transitive of langchain-core). Tracked here because the whole 4-name LANGSMITH_/LANGCHAIN_
     # tracing block defends against exactly this package; verified 2026-08-15
@@ -203,7 +204,9 @@ LAST_VERIFIED_VENDOR_PINS = {
     # both the category-1 ping control and the conditional offline pair keep
     # their names and value semantics. HF_HUB_DISABLE_UPDATE_CHECK (shell-only
     # here) is likewise unchanged.
-    "huggingface-hub": "1.32.0",
+    # 1.32.0 -> 2.4.0, 2026-12-27, wheels diffed: the same names, and importing it
+    # under the kill map still reports HF_HUB_DISABLE_TELEMETRY true.
+    "huggingface-hub": "2.4.0",
     # Direct pyproject pin (floor for the ORT_DISABLE_TELEMETRY env control,
     # see the pyproject comment). 1.30.0 verified 2026-09-11 on the bump from
     # 1.29.0: disable_telemetry_events() still callable. Listed here so the
@@ -484,7 +487,7 @@ INVENTORY: tuple[dict[str, object], ...] = (
     {
         "name": "hf model bootstrap fetch", "category": 3, "controls": {},
         "url": "https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables",
-        "versions": "sentence-transformers==6.1.0 / huggingface-hub==1.32.0",
+        "versions": "sentence-transformers==6.2.0 / huggingface-hub==2.4.0",
         "enforcement": "one-time cache-miss download; HF_HUB_OFFLINE/TRANSFORMERS_OFFLINE stay CONDITIONAL "
                        "(set only once the model is confirmed cached -- retrieval/embeddings.py; the real "
                        "in-process gate is local_files_only). Never made unconditional",
@@ -562,14 +565,15 @@ INVENTORY: tuple[dict[str, object], ...] = (
     {
         "name": "fastembed", "category": 5, "controls": {},
         "url": "https://github.com/qdrant/fastembed",
-        "versions": "transitive of nemoguardrails; pinned fastembed==0.9.1 in constraints.txt and "
+        "versions": "transitive of nemoguardrails; pinned fastembed==0.10.0 in constraints.txt and "
                     "environment.yml. The wheel metadata (pyproject.toml) still leaves it unbounded, "
                     "which is the T13 info, not a missing classification",
         "enforcement": "no telemetry mechanism found; its documented first-use remote-CDN model fetch is "
                        "functional egress under the base guardrails dependency, not telemetry. "
                        "Do not invent a control",
-        "scope": "live NeMo only", "reviewed": "2026-10-29",
-        "evidence": "negative finding; ONNX sessions it builds are covered by the onnxruntime row",
+        "scope": "live NeMo only", "reviewed": "2026-12-27",
+        "evidence": "negative finding; 0.10.0 itself sets ORT_DISABLE_TELEMETRY and calls "
+                    "disable_telemetry_events(); ONNX sessions it builds are covered by the onnxruntime row",
     },
     {
         "name": "git", "category": 5, "controls": {},
@@ -590,12 +594,13 @@ INVENTORY: tuple[dict[str, object], ...] = (
     {
         "name": "sentence-transformers/transformers/torch stack", "category": 5, "controls": {},
         "url": "https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables",
-        "versions": "sentence-transformers==6.1.0; torch==2.14.1+cpu; transformers unbounded transitive on "
-                    "the wheel surface (locks/requirements-lock-*.txt hash-pin it at 5.18.0 for the "
-                    "documented install path, which is why T13 still reports it as a standing finding)",
+        "versions": "sentence-transformers==6.2.0; torch==2.14.1+cpu; transformers==5.25.1 in constraints.txt and "
+                    "environment.yml, still unbounded on the wheel surface (T13 info). It brings kernels "
+                    "(+tomlkit): no telemetry, and it fetches kernel code from the Hub only when a model is "
+                    "loaded with use_kernels, which CyClaw never does",
         "enforcement": "no own telemetry mechanism; all hub traffic flows through huggingface-hub (its "
                        "category-1 ping row + category-3 bootstrap row)", "scope": "embeddings",
-        "reviewed": "2026-09-21",
+        "reviewed": "2026-12-27",
         "evidence": "negative finding; torch OSS wheels carry no telemetry. Re-checked on the "
                     "sentence-transformers 6.0.1 -> 6.1.0 bump: the only new surface is a "
                     "TRACKIO_PROJECT env default alongside the existing WANDB_PROJECT one, both gated "

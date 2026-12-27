@@ -37,7 +37,9 @@ dependencies:
   # has no exporter 1.45.2 (noarch repodata, 2026-11-14). The pins live in
   # the pip: list below so they match constraints.txt / the hashed locks.
   - certifi>=2026.10.19
-  - sentence-transformers=6.1.0
+  - sentence-transformers=6.2.0
+  # CVE-2026-145808 fix; match constraints.txt.
+  - transformers=5.25.1
   # sentence-transformers depends on pillow with no cap. 13.0.0 is the
   # PYSEC-2026-4327 / PYSEC-2026-4332 fix; match constraints.txt.
   - pillow=13.0.0
@@ -47,7 +49,7 @@ dependencies:
   - pytorch=2.14.1=cpu*
   # Match constraints.txt; PYSEC-2026-3447 is fixed from 83.0.0.
   - setuptools=84.1.0
-  - huggingface_hub=1.32.0
+  - huggingface_hub=2.4.0
   - numpy=1.26.4
   - nltk=3.10.4
   # PyPI package name is tzdata==2026.5 (requirements.txt / pyproject / constraints).
@@ -86,9 +88,9 @@ dependencies:
       - fastapi==0.162.2
       - starlette==1.8.0
       - nemoguardrails==0.24.1
-      # conda-forge fastembed stops at 0.7.4 (checked 2026-10-29). 0.9.1 is
-      # the release that allows pillow 13. Match constraints.txt.
-      - fastembed==0.9.1
+      # conda-forge fastembed stops at 0.7.4 (checked 2026-10-29). 0.10.0
+      # is the first that allows huggingface-hub 2.x. Match constraints.txt.
+      - fastembed==0.10.0
       - langgraph==1.2.22
       - rank-bm25==0.2.2
       - websockets==15.0.1
