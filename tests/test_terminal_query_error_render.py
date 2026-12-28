@@ -217,7 +217,7 @@ class FakeElement {
   contains(o) { return o === this; }
   focus() { document.activeElement = this; }
   blur() {}
-  click() {}
+  click() { for (const handler of this.listeners.click || []) handler.call(this); }
   select() {}
   scrollIntoView() {}
   showModal() {}
@@ -311,9 +311,22 @@ const driver = `
   (async () => {
     input.value = ${JSON.stringify(cfg.query)};
     await submitQuery();
+    function disclosureStates(el) {
+      const button = el.children.find((child) => child.className === 'sources-toggle');
+      if (!button) return [];
+      const list = el.children.find((child) => child.id === button.getAttribute('aria-controls'));
+      const state = () => [button.getAttribute('aria-expanded'), list.classList.contains('open')];
+      const states = [state()];
+      button.click();
+      states.push(state());
+      button.click();
+      states.push(state());
+      return states;
+    }
     return resultsEl.children.map((el) => ({
       id: el.id, className: el.className, html: el.innerHTML, text: el.textContent,
       disclosure: el.children.find((child) => child.className === 'sources-toggle')?.textContent || '',
+      states: disclosureStates(el),
     }));
   })()
 `;
@@ -407,6 +420,7 @@ def test_route_describes_passages_supplied_to_the_model(tmp_path, role, count, r
     assert f"{route} · model-tag · {context}" in answer["text"]
     assert ("No confident match" in answer["text"]) == (role != "local")
     assert answer["disclosure"] == {0: "", 1: "▸ 1 passage", 2: "▸ 2 passages"}[count]
+    assert answer["states"] == ([["false", False], ["true", True], ["false", False]] if count else [])
     for claim in ("answered from your documents", "not in your documents", "from its own knowledge"):
         assert claim not in answer["text"].lower()
 
