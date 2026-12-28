@@ -154,14 +154,13 @@ def _retire(manifest: Path, writer: _ChromaWriter | _PgVectorWriter, name: str, 
         with closing(sqlite3.connect(pin.absolute().as_uri() + "?mode=rw", uri=True, timeout=0)) as conn:
             conn.execute("BEGIN EXCLUSIVE")
             writer.discard(name, identity)
-        pin.unlink(missing_ok=True)
     except sqlite3.Error:
         # A reader may be using it, or the pin may be missing. Leave it alone.
         return False
-    except Exception:
+    except Exception as exc:
         # A busy backend (including a PostgreSQL NOWAIT conflict) must not
         # make maintenance of old generations a prerequisite for publication.
-        logger.warning("Deferred vector generation cleanup for %s", name, exc_info=True)
+        logger.warning("Deferred vector generation cleanup for %s (%s)", name, type(exc).__name__)
         return False
     return True
 
@@ -206,6 +205,12 @@ def register_generation(
     for retired, identity in owned.items():
         if retired != live and _retire(path, writer, retired, identity):
             lock.execute("DELETE FROM vector_ownership WHERE owner = ? AND name = ?", (owner, retired))
+            # Until this commits, a retry needs the pin to finish retirement.
+            lock.commit()
+            try:
+                _pin_path(path, retired).unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Could not remove unused reader pin for %s", retired)
 
 
 def discard_unpublished(lock: sqlite3.Connection, manifest: Path, writer: _ChromaWriter | _PgVectorWriter) -> None:

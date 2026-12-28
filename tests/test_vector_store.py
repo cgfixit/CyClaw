@@ -206,6 +206,25 @@ class TestChromaGenerations:
         fourth = _build(cfg, ["fourth"])
         assert _collections(cfg) == {third, fourth}
 
+    def test_interrupted_build_does_not_restore_retired_ownership(self, tmp_path):
+        """A killed embedder cannot restore a stale row after removing the reader pin."""
+        from retrieval.vector_store import get_vector_writer, register_generation
+
+        cfg = _gen_cfg(tmp_path)
+        old = _build(cfg, ["old"])
+        _publish(cfg, old)
+        current = _build(cfg, ["current"])
+        _publish(cfg, current)
+        database = cfg["indexing"]["bm25_path"] + ".lock"
+        with closing(get_vector_writer(cfg)) as writer, closing(sqlite3.connect(database)) as lock:
+            writer.reset()
+            register_generation(lock, cfg, writer)
+            candidate = writer.generation
+            # Closing without a commit rolls back any pending bookkeeping.
+        assert _collections(cfg) == {current, candidate}
+        with closing(sqlite3.connect(database)) as lock:
+            assert {row[0] for row in lock.execute("SELECT name FROM vector_ownership")} == {current, candidate}
+
     def test_existing_pin_cannot_be_removed_by_failed_registration(self, tmp_path):
         from retrieval.vector_store import _pin_path, discard_unpublished, get_vector_writer, register_generation
 

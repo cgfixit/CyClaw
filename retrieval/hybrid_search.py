@@ -98,6 +98,43 @@ class HybridRetriever:
         self.config_path = str(resolved_config_path)
         self._open_snapshot(retry=True)
 
+        # A queued or timed-out worker can retain the previous graph. Keep its
+        # pin and PostgreSQL connection alive until the last user lets go.
+        self._release = weakref.finalize(self, self._vector_reader.close)
+        try:
+            self._check_embedding_fingerprint()
+        except BaseException:
+            self.close()
+            raise
+
+        self.top_k_semantic = self.cfg["retrieval"]["top_k_semantic"]
+        self.top_k_keyword = self.cfg["retrieval"]["top_k_keyword"]
+        self.rrf_k = self.cfg["retrieval"]["rrf_k"]
+
+        # Per-instance BM25 score cache: repeated identical queries (common on
+        # the retrieval hot path) previously re-ran get_scores() -- an
+        # O(corpus size) computation over the full BM25 term/document matrix
+        # -- on every single call. Built as an lru_cache-wrapped closure over
+        # this instance's own bound self.bm25.get_scores and stored as an
+        # instance attribute, NOT a bare @lru_cache decorating the method
+        # itself: the latter would be one cache shared by the whole class,
+        # pinning every HybridRetriever instance ever passed to it alive for
+        # the life of the process (a real leak across the many short-lived
+        # instances tests construct). This way the cache dies with the
+        # instance. Caches only the raw, never-mutated scores array returned
+        # by BM25Okapi -- NOT the SearchResult objects keyword_search() builds
+        # from it below, since downstream RRF fusion mutates those objects in
+        # place (hit.score / hit.rrf_score in _normalize_single_path and
+        # hybrid_search) and returning shared instances across calls would
+        # leak one query's fusion state into the next identical query.
+        # The entry count is sized from the corpus (_bm25_score_cache_entries)
+        # so the arrays this cache pins stay inside a fixed byte budget.
+        self._bm25_scores = (
+            lru_cache(maxsize=_bm25_score_cache_entries(len(self.bm25_chunks)))(self.bm25.get_scores)
+            if self.bm25 is not None
+            else None
+        )
+
     def _open_snapshot(self, *, retry: bool) -> None:
         bm25_path = self.cfg["indexing"]["bm25_path"]
 
@@ -158,45 +195,9 @@ class HybridRetriever:
         except IndexNotFoundError:
             # Publication and retirement may both finish while BM25 is loading.
             # Retry the entire pair once, never just the semantic half.
-            if retry and _published_generation(resolved) != vector_name:
-                return self._open_snapshot(retry=False)
-            raise
-        # A queued or timed-out worker can retain the previous graph. Keep its
-        # pin and PostgreSQL connection alive until the last user lets go.
-        self._release = weakref.finalize(self, self._vector_reader.close)
-        try:
-            self._check_embedding_fingerprint()
-        except BaseException:
-            self.close()
-            raise
-
-        self.top_k_semantic = self.cfg["retrieval"]["top_k_semantic"]
-        self.top_k_keyword = self.cfg["retrieval"]["top_k_keyword"]
-        self.rrf_k = self.cfg["retrieval"]["rrf_k"]
-
-        # Per-instance BM25 score cache: repeated identical queries (common on
-        # the retrieval hot path) previously re-ran get_scores() -- an
-        # O(corpus size) computation over the full BM25 term/document matrix
-        # -- on every single call. Built as an lru_cache-wrapped closure over
-        # this instance's own bound self.bm25.get_scores and stored as an
-        # instance attribute, NOT a bare @lru_cache decorating the method
-        # itself: the latter would be one cache shared by the whole class,
-        # pinning every HybridRetriever instance ever passed to it alive for
-        # the life of the process (a real leak across the many short-lived
-        # instances tests construct). This way the cache dies with the
-        # instance. Caches only the raw, never-mutated scores array returned
-        # by BM25Okapi -- NOT the SearchResult objects keyword_search() builds
-        # from it below, since downstream RRF fusion mutates those objects in
-        # place (hit.score / hit.rrf_score in _normalize_single_path and
-        # hybrid_search) and returning shared instances across calls would
-        # leak one query's fusion state into the next identical query.
-        # The entry count is sized from the corpus (_bm25_score_cache_entries)
-        # so the arrays this cache pins stay inside a fixed byte budget.
-        self._bm25_scores = (
-            lru_cache(maxsize=_bm25_score_cache_entries(len(chunks)))(self.bm25.get_scores)
-            if self.bm25 is not None
-            else None
-        )
+            if not retry or _published_generation(resolved) == vector_name:
+                raise
+            self._open_snapshot(retry=False)
 
     def _check_embedding_fingerprint(self) -> None:
         """Guard against serving a semantic index built on a different
