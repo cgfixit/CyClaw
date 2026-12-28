@@ -30,9 +30,8 @@ benchmark. The known-gap probes are printed with their scores on every run
 but not asserted: they are the measured baseline for the remaining RAG
 scoring work.
 
-No LLM is involved: CI has no LM Studio, so this stops at retrieval (the part
-ChromaDB + BM25 + RRF actually own). Generation is covered separately by the
-gate/graph unit tests with a mocked LLM.
+The deployment check also runs the local prompt builder with a stub client.
+No model server is needed. Generation is covered separately by gate/graph tests.
 
 Exit non-zero on any failure so the CI step goes red on a real retrieval regression.
 """
@@ -46,6 +45,7 @@ import tempfile
 import time
 from collections.abc import Sequence
 from pathlib import Path
+from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -56,7 +56,7 @@ import yaml  # noqa: E402
 from retrieval.indexer import build_index  # noqa: E402
 from retrieval.hybrid_search import HybridRetriever  # noqa: E402
 from retrieval.rerank import reranker_settings  # noqa: E402
-from graph import LOCAL_CONTEXT_CHUNKS, retrieve_node, route_by_score_node  # noqa: E402
+from graph import LOCAL_CONTEXT_CHUNKS, local_llm_node, retrieve_node, route_by_score_node  # noqa: E402
 from utils.errors import RAGError  # noqa: E402
 from tests import judge_eval  # noqa: E402
 from utils.sanitizer import sanitize_chunk  # noqa: E402
@@ -381,6 +381,19 @@ def probe(retriever: HybridRetriever, cfg: dict, label: str, query: str) -> tupl
     return docs, hit, vetoed
 
 
+def deployment_matches(docs: list[dict], cfg: dict, query: str, expected_mode: str) -> bool:
+    """Require the overview's answer to survive the local prompt budget."""
+    personality = Mock()
+    personality.get_system_prompt_additive.return_value = "x" * cfg["personality"]["soul_max_chars"]
+    client = Mock()
+    client.generate.return_value = "smoke"
+    result = local_llm_node({"query": query, "retrieved_docs": docs}, client, cfg, personality=personality)
+    return any(
+        Path(doc["source"]).name == "cyclaw_overview.md" and expected_mode in " ".join(doc["text"].lower().split())
+        for doc in result["answer_sources"]
+    )
+
+
 def report_set(retriever: HybridRetriever, cfg: dict, name: str, cases: Sequence[tuple[str, str | None]]) -> str:
     """Probe each (query, expected source or None); return a one-line summary. Asserts nothing."""
     hits = in_context = vetoes = 0
@@ -518,12 +531,10 @@ def main(argv: list[str] | None = None) -> int:
             print("  PASS: vault hit, correct top source")
 
     # Ranking the right file is insufficient if the file gives the wrong answer (#1899).
-    docs, hit, _ = probe(retriever, cfg, "deployment", "What mode does CyClaw run in by default?")
+    query = "What mode does CyClaw run in by default?"
+    docs, hit, _ = probe(retriever, cfg, "deployment", query)
     expected_mode = f"defaults to {cfg['app']['mode']} mode"
-    if not hit or not any(
-        Path(doc["source"]).name == "cyclaw_overview.md" and expected_mode in " ".join(doc["text"].lower().split())
-        for doc in docs[:CONTEXT_CHUNKS]
-    ):
+    if not hit or not deployment_matches(docs, cfg, query, expected_mode):
         print(f"  FAIL: expected the retrieved overview to say {expected_mode!r} in the local context")
         failures += 1
     else:

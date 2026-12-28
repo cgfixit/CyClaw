@@ -32,7 +32,9 @@ the real ChromaDB + BM25 index from `data/corpus/` and runs a probe matrix
 through `graph.route_by_score_node` with the configured gates: near-verbatim
 and paraphrased questions must be vault hits that put the expected document
 in context. For the default-mode question, the retrieved `cyclaw_overview.md`
-passage must also state the mode set by `app.mode` in `config.yaml`. Rebuild
+passage must state the configured `app.mode` after the local prompt builder
+clips the context. A stub client and a synthetic full-length soul exercise
+that budget without calling a model server or reading a private soul. Rebuild
 existing sample indexes after updating the overview. Off-topic questions
 must miss. The smoke reports scores for known gaps and look-alikes without
 asserting them. It then builds an isolated index from the fixture and computes macro hit@5,
