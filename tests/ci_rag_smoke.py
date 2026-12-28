@@ -15,8 +15,9 @@ dict), this exercises the *actual* retrieval stack end to end:
      config.yaml -- so the smoke checks the rule the /query path applies,
      including the cross-encoder veto (models.reranker) when it is on, not a
      copy that could drift from it. Answerable probes must be vault hits
-     that put the expected document in front of the local model; off-topic
-     probes must be misses.
+     that put the expected document in front of the local model. The
+     overview must state the configured default mode in that window.
+     Off-topic probes must be misses.
 
 ``--with-docs`` instead indexes data/corpus plus docs/ (~10x the chunks) in a
 temporary directory and prints the same probe matrix as a report. It asserts
@@ -516,6 +517,18 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("  PASS: vault hit, correct top source")
 
+    # Ranking the right file is insufficient if the file gives the wrong answer (#1899).
+    docs, hit, _ = probe(retriever, cfg, "deployment", "What mode does CyClaw run in by default?")
+    expected_mode = f"defaults to {cfg['app']['mode']} mode"
+    if not hit or not any(
+        Path(doc["source"]).name == "cyclaw_overview.md" and expected_mode in " ".join(doc["text"].lower().split())
+        for doc in docs[:CONTEXT_CHUNKS]
+    ):
+        print(f"  FAIL: expected the retrieved overview to say {expected_mode!r} in the local context")
+        failures += 1
+    else:
+        print("  PASS: the retrieved overview agrees with app.mode")
+
     for i, (query, expected_source_substr) in enumerate(PARAPHRASE_QUERIES, start=1):
         docs, hit, _ = probe(retriever, cfg, f"paraphrase {i}/{len(PARAPHRASE_QUERIES)}", query)
         if not hit:
@@ -553,13 +566,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Reported, not asserted: {line}")
     print(reranker_provenance(retriever))
 
-    total = len(QUERIES) + len(PARAPHRASE_QUERIES) + len(OFF_TOPIC_QUERIES)
+    answerable = len(QUERIES) + len(PARAPHRASE_QUERIES) + 1  # includes the deployment check
+    total = answerable + len(OFF_TOPIC_QUERIES)
     if failures:
         print(f"\nFAIL: {failures}/{total} asserted RAG smoke probes failed")
         return 1
 
     print(
-        f"\nAll {len(QUERIES) + len(PARAPHRASE_QUERIES)} answerable probes were vault hits in context "
+        f"\nAll {answerable} answerable probes were vault hits in context "
         f"and all {len(OFF_TOPIC_QUERIES)} off-topic probes missed"
     )
     return _run_groundedness_retrieval_gate()
