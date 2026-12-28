@@ -233,7 +233,10 @@ does not verify individual claims, which the [evals](docs/EVALS.md) measure.
 **Storage/console.** Embedded `chroma` defaults, optional `pgvector`
 (`indexing.vector_backend`); BM25 uses JSON, never pickle. `static/terminal.html`
 provides queries, first-run build, health, Soul/Sync/Filesystem panels,
-and authenticated Users/Audit.
+and authenticated Users/Audit. The [answer route](static/README.md#operator-behavior)
+shows which model responded and whether it received retrieved passages.
+Several passages can come from one file. Check the evidence before relying
+on an answer.
 
 ### Optional layers at a glance
 

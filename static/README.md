@@ -28,10 +28,17 @@ After a vault miss, provider buttons come from the response's
 `available_providers`; confirmation applies to one query. Keyboard focus stays
 on **Stay Offline** when the prompt appears; Tab and Shift+Tab cycle through
 the available choices. Completed answers and errors return focus to the query
-input. Answers display
-their route and `llm_model` tag, and generation failures use the response's
-`error` field. The browser reads query/sync deadlines from `/health` so its
+input. Generation failures use the response's `error` field. The browser
+reads query/sync deadlines from `/health` so its
 fetch timeout does not hide the server's own timeout response.
+
+The route names the local model or selected provider and describes the
+passages supplied to it. **No confident match** means retrieval fell below
+the gate. A fallback can still receive partial context. Expand the passage
+count with a click, Enter or Space to inspect file names and ranking details.
+The count comes from `sources`, so one file can appear several times. The
+Advanced view also shows `hit_count`, which includes results left out of
+the prompt. Neither count proves the passages support the answer.
 
 There is no memory-management panel here. The optional `/memory/*` API and
 HTML export are documented in

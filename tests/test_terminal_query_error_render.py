@@ -1,4 +1,4 @@
-"""POST /query 200 + body.error: the gateway shape, and how the console renders it.
+"""Render /query replies in the console, including passage counts and 200 + body.error.
 
 Contract (e2e-fixes card, PR A "terminal-error"):
 
@@ -313,6 +313,7 @@ const driver = `
     await submitQuery();
     return resultsEl.children.map((el) => ({
       id: el.id, className: el.className, html: el.innerHTML, text: el.textContent,
+      disclosure: el.children.find((child) => child.className === 'sources-toggle')?.textContent || '',
     }));
   })()
 `;
@@ -385,6 +386,50 @@ def _assert_error_shown_not_answer(entries: list[dict[str, str]], failure_text: 
 
 
 @pytest.mark.skipif(_NODE is None, reason="node is not on PATH; console half needs it")
+@pytest.mark.parametrize(
+    ("role", "count", "route", "context"),
+    [
+        ("local", 2, "Local", "Retrieved context supplied"),
+        ("local", 0, "Local", "No passages supplied"),
+        ("offline-best-effort", 2, "Local", "Partial context supplied"),
+        ("offline-best-effort", 0, "Local", "No passages supplied"),
+        ("grok", 1, "Sent to Grok", "Partial context supplied"),
+        ("grok", 0, "Sent to Grok", "No passages supplied"),
+        ("claude", 2, "Sent to Claude", "Partial context supplied"),
+        ("claude", 0, "Sent to Claude", "No passages supplied"),
+    ],
+)
+def test_route_describes_passages_supplied_to_the_model(tmp_path, role, count, route, context):
+    # Multiple passages can come from one file. More hits can be retrieved than supplied.
+    sources = [{"source": "one.md", "chunk_id": i} for i in range(count)]
+    body = {**_CANNED_OK_BODY, "model_used": role, "llm_model": "model-tag", "sources": sources, "hit_count": 9}
+    answer, = _entries_of_type(_render_in_console(tmp_path, 200, body), "answer")
+    assert f"{route} · model-tag · {context}" in answer["text"]
+    assert ("No confident match" in answer["text"]) == (role != "local")
+    assert answer["disclosure"] == {0: "", 1: "▸ 1 passage", 2: "▸ 2 passages"}[count]
+    for claim in ("answered from your documents", "not in your documents", "from its own knowledge"):
+        assert claim not in answer["text"].lower()
+
+
+@pytest.mark.skipif(_NODE is None, reason="node is not on PATH")
+def test_missing_passage_metadata_does_not_imply_zero_context(tmp_path):
+    body = {**_CANNED_OK_BODY, "model_used": "offline-best-effort", "llm_model": None}
+    del body["sources"]
+    answer, = _entries_of_type(_render_in_console(tmp_path, 200, body), "answer")
+    assert "No confident match · Local" in answer["text"]
+    assert "supplied" not in answer["text"]
+    assert not answer["disclosure"]
+
+
+@pytest.mark.skipif(_NODE is None, reason="node is not on PATH")
+@pytest.mark.parametrize("role", ["guardrail-blocked", "hook-denied", "external-unavailable", "unknown"])
+def test_blocked_or_unknown_role_has_no_answer_route(tmp_path, role):
+    body = {**_CANNED_OK_BODY, "model_used": role}
+    answer, = _entries_of_type(_render_in_console(tmp_path, 200, body), "answer")
+    assert "route:" not in answer["text"]
+
+
+@pytest.mark.skipif(_NODE is None, reason="node is not on PATH; console half needs it")
 def test_console_happy_path_renders_answer_entry(tmp_path: Path) -> None:
     # Control: proves the harness sees a normal reply, so the error test below
     # cannot pass just because nothing rendered.
@@ -423,6 +468,7 @@ def test_console_keeps_citation_wrapped_real_answer_when_error_rides_along(tmp_p
         f"citation-wrapped real answer was hidden because an error rode along; entries={entries}"
     )
     assert _entries_of_type(entries, "error"), f"the upstream error was not shown; entries={entries}"
+    assert "route:" not in answers[0]["text"]
 
 
 @pytest.mark.skipif(_NODE is None, reason="node is not on PATH")

@@ -407,19 +407,23 @@
     flex-wrap: wrap;
   }
   .meta-tag {
+    min-width: 0;
     font-family: var(--mono);
     font-size: var(--fs-micro);
     color: var(--text-muted);
     display: flex;
-    align-items: center;
+    align-items: baseline;
     gap: 4px;
   }
   .meta-tag .val {
+    overflow-wrap: anywhere;
     color: var(--text-secondary);
   }
 
   /* ── SOURCES COLLAPSIBLE ── */
   .sources-toggle {
+    border: 0;
+    background: transparent;
     font-family: var(--mono);
     font-size: var(--fs-micro);
     color: var(--accent-blue);
