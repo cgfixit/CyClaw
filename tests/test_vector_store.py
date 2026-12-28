@@ -149,23 +149,76 @@ class TestChromaGenerations:
         assert _collections(cfg) == {live, building}
         assert orphan not in _collections(cfg)
 
-    def test_next_build_keeps_only_the_published_generation(self, tmp_path):
-        import chromadb
-
+    def test_retirement_waits_for_the_last_reader(self, tmp_path):
         from retrieval.vector_store import get_vector_reader
 
         cfg = _gen_cfg(tmp_path)
         first = _build(cfg, ["v1"])
         _publish(cfg, first)
         stale_reader = get_vector_reader(cfg, first)
+        another_reader = get_vector_reader(cfg, first)
         second = _build(cfg, ["v2"])
         _publish(cfg, second)
         third = _build(cfg, ["v3"])
-        assert _collections(cfg) == {second, third}
-        # A reader on a retired generation fails loudly (hybrid_search degrades
-        # it) instead of silently following another build's vectors.
-        with pytest.raises(chromadb.errors.NotFoundError):
-            stale_reader.query([1.0, 0.0], 5)
+        assert _texts(stale_reader) == ["v1"]
+        assert _collections(cfg) == {first, second, third}
+        stale_reader.close()
+        _publish(cfg, third)
+        fourth = _build(cfg, ["v4"])
+        assert _texts(another_reader) == ["v1"]
+        assert _collections(cfg) == {first, third, fourth}
+        another_reader.close()
+        _publish(cfg, fourth)
+        fifth = _build(cfg, ["v5"])
+        assert _collections(cfg) == {fourth, fifth}
+
+    def test_recreated_collection_is_not_the_one_we_owned(self, tmp_path):
+        import chromadb
+        from chromadb.config import Settings
+
+        cfg = _gen_cfg(tmp_path)
+        original = _build(cfg, ["v1"])
+        _publish(cfg, original)
+        _publish(cfg, _build(cfg, ["v2"]))
+        client = chromadb.PersistentClient(
+            path=cfg["indexing"]["chroma_path"], settings=Settings(anonymized_telemetry=False)
+        )
+        client.delete_collection(original)
+        replacement = client.create_collection(original)
+        _build(cfg, ["v3"])
+        assert client.get_collection(original).id == replacement.id
+
+    def test_interrupted_collection_retirement_is_retried(self, tmp_path):
+        import chromadb
+        from chromadb.config import Settings
+
+        cfg = _gen_cfg(tmp_path)
+        _publish(cfg, _build(cfg, ["old"]))
+        second = _build(cfg, ["current"])
+        _publish(cfg, second)
+        client = chromadb.PersistentClient(
+            path=cfg["indexing"]["chroma_path"], settings=Settings(anonymized_telemetry=False)
+        )
+        with patch.object(type(client), "delete_collection", side_effect=RuntimeError("interrupted")):
+            third = _build(cfg, ["third"])
+        assert len(_collections(cfg)) == 3
+        _publish(cfg, third)
+        fourth = _build(cfg, ["fourth"])
+        assert _collections(cfg) == {third, fourth}
+
+    def test_existing_pin_cannot_be_removed_by_failed_registration(self, tmp_path):
+        from retrieval.vector_store import _pin_path, discard_unpublished, get_vector_writer, register_generation
+
+        cfg = _gen_cfg(tmp_path)
+        manifest = Path(cfg["indexing"]["bm25_path"])
+        with closing(get_vector_writer(cfg)) as writer, closing(sqlite3.connect(str(manifest) + ".lock")) as lock:
+            writer.reset()
+            pin = _pin_path(manifest, writer.generation)
+            pin.touch()
+            with pytest.raises(FileExistsError):
+                register_generation(lock, cfg, writer)
+            discard_unpublished(lock, manifest, writer)
+            assert pin.exists()
 
     def test_unreadable_bm25_keeps_every_generation(self, tmp_path):
         cfg = _gen_cfg(tmp_path)
@@ -277,6 +330,73 @@ def test_builds_sharing_a_chroma_namespace_only_retire_their_own_vectors(test_co
                 assert [h.text for h in fresh.semantic_search("alpha")] == ["alpha"]
                 assert {h.text for h in second.semantic_search("beta")} == {"beta", "another document"}
             assert len(_collections(cfg)) == 3  # A, B and the generation B just replaced
+
+
+def test_reader_using_manifest_alias_pins_the_original(test_config, tmp_path):
+    from retrieval.hybrid_search import HybridRetriever
+    from retrieval.indexer import build_index
+
+    cfg, path = test_config
+    corpus = tmp_path / "content"
+    corpus.mkdir()
+    doc = corpus / "one.md"
+    doc.write_text("old", encoding="utf-8")
+    cfg["corpus"]["path"] = str(corpus)
+    Path(path).write_text(json.dumps(cfg), encoding="utf-8")
+    with (
+        patch("retrieval.indexer.get_embeddings_batch", return_value=[[1.0, 0.0]]),
+        patch("retrieval.hybrid_search.get_embedding", return_value=[1.0, 0.0]),
+    ):
+        build_index(path)
+        alias = tmp_path / "links" / "current.json"
+        alias.parent.mkdir()
+        try:
+            alias.symlink_to(cfg["indexing"]["bm25_path"])
+        except OSError:
+            pytest.skip("file symlinks unavailable")
+        cfg["indexing"]["bm25_path"] = str(alias)
+        alias_cfg = tmp_path / "alias.yaml"
+        alias_cfg.write_text(json.dumps(cfg), encoding="utf-8")
+        with closing(HybridRetriever(str(alias_cfg))) as reader:
+            doc.write_text("new", encoding="utf-8")
+            build_index(path)
+            build_index(path)
+            assert [h.text for h in reader.semantic_search("old")] == ["old"]
+
+
+def test_reader_reopens_both_legs_if_retired_during_open(test_config, tmp_path):
+    from retrieval.hybrid_search import HybridRetriever
+    from retrieval.indexer import build_index
+    from retrieval.vector_store import get_vector_reader
+
+    cfg, path = test_config
+    corpus = tmp_path / "changing"
+    corpus.mkdir()
+    doc = corpus / "file.md"
+    cfg["corpus"]["path"] = str(corpus)
+    Path(path).write_text(json.dumps(cfg), encoding="utf-8")
+    doc.write_text("first", encoding="utf-8")
+
+    def pause_before_pin(config, name):
+        if name != original:
+            return get_vector_reader(config, name)
+        for value in ("second", "third"):
+            doc.write_text(value, encoding="utf-8")
+            build_index(path)
+        return get_vector_reader(config, name)
+
+    with (
+        patch("retrieval.indexer.get_embeddings_batch", return_value=[[1.0, 0.0]]),
+        patch("retrieval.hybrid_search.get_embedding", return_value=[1.0, 0.0]),
+    ):
+        build_index(path)
+        original = json.loads(Path(cfg["indexing"]["bm25_path"]).read_bytes())["vector_collection"]
+        with (
+            patch("retrieval.hybrid_search.get_vector_reader", side_effect=pause_before_pin),
+            closing(HybridRetriever(path)) as reader,
+        ):
+            assert reader.bm25_chunks == ["third"]
+            assert [h.text for h in reader.semantic_search("third")] == ["third"]
 
 
 def test_busy_ownership_database_cannot_publish_or_unlock_early(test_config, tmp_path):

@@ -170,7 +170,7 @@ became [CG-agent-harness](https://github.com/cgfixit/CG-agent-harness).
 | `logs/numbat-events.ndjsonl` | ignored | Derived redacted audit and out-of-band events; observation only |
 | `logs/cyclaw.log` | ignored | Application log; a bounded writer drops records rather than holding a request on stalled I/O |
 | `logs/evals/` | ignored | Opt-in dogfood and judge output, separate from production billing |
-| `index/` | ignored | Chroma, `bm25.json` and its persistent `.lock` database for build ownership |
+| `index/` | ignored | Chroma, `bm25.json` and its `.lock` ownership database and reader pins |
 | `data/personality/soul.md` | tracked | Changes appear in `git status` and broad staging |
 | `data/personality/cyclaw_soul.db` | ignored | Version DB; not yet generated in a clean checkout |
 | `data/personality/soul.md.bak` | ignored | Vetted backup; not yet generated in a clean checkout |
@@ -187,8 +187,8 @@ curl -s http://127.0.0.1:8787/index/status   # build progress
 ---
 
 Removing the last document and rebuilding preserves the previous searchable index.
-Each library needs its own BM25 path. Keep the adjacent lock database between builds
-so the indexer can identify its retired vectors. To retire a library, follow
+Each library needs its own BM25 path. Keep the adjacent lock database and hidden reader pins together.
+Upgrade readers and writers together so rebuilds can safely retire unused vectors. To retire a library, follow
 [Clear a library](retrieval/README.md#clear-a-library).
 
 ## What It Does

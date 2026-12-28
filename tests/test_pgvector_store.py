@@ -295,8 +295,30 @@ def test_pgvector_live_reader_stays_on_its_generation(fresh_store, tmp_path):
         # builds never reuse one (the #1450 rename left the live table with
         # the staging table's primary-key name).
         _build(cfg, "third")
+        assert _texts(live) == ["old"]
     finally:
         live.close()
+    _build(cfg, "fourth")
+    with pytest.raises(IndexNotFoundError):
+        get_vector_reader(cfg, old)
+
+
+def test_pgvector_recreated_table_is_not_the_one_we_owned(fresh_store, tmp_path):
+    import psycopg
+    from psycopg import sql
+
+    from utils.personality_db import _harden_pg_conninfo
+
+    cfg = _cfg(tmp_path / "bm25.json")
+    first = _build(cfg, "old")
+    _publish(cfg, first)
+    _publish(cfg, _build(cfg, "new"))
+    name = sql.Identifier(first)
+    with psycopg.connect(_harden_pg_conninfo(fresh_store), autocommit=True) as conn:
+        conn.execute(sql.SQL("DROP TABLE {}").format(name))
+        conn.execute(sql.SQL("CREATE TABLE {} (sentinel int)").format(name))
+        _build(cfg, "third")
+        assert conn.execute("SELECT to_regclass(%s)", (first,)).fetchone()[0] is not None
 
 
 def test_pgvector_reader_rejects_a_table_name_it_did_not_write(fresh_store):

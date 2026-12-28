@@ -810,21 +810,12 @@ def _init_retrieval(*, boot: bool = False) -> bool:
     scope, so a first-run operator who built the index had to restart the
     server before /query would answer.
 
-    Fail-soft by design. A missing index leaves both globals None, /query
-    answers 503 INDEX_NOT_FOUND, and /health reports index_ready false -- the
-    documented first-run state, not a crash. The stderr banner is boot-only:
-    after a build the same condition means "the build produced no index",
-    which the caller reports through /index/status instead.
-
-    Builds the new retriever/graph into locals and swaps the globals only at
-    the end, so an in-flight /query during a hot rebuild continues to use the
-    previous graph instead of hitting a transient 503 INDEX_NOT_FOUND. The
-    previous retriever is closed after the swap (no-op for ChromaDB, releases
-    the psycopg connection for pgvector). Returns True when a usable graph now
-    exists.
+    A missing index at boot leaves the gateway in the first-run state.
+    On a failed reload keep serving the previous graph and report failure
+    to /index/status. On success, outstanding graph workers keep their
+    retriever alive until they finish, even after an HTTP timeout.
     """
     global retriever, compiled_graph
-    new_retriever = None
     try:
         new_retriever = HybridRetriever()
     except IndexNotFoundError as e:
@@ -832,25 +823,16 @@ def _init_retrieval(*, boot: bool = False) -> bool:
             print(f"FATAL: {e.message}", file=sys.stderr)
             print("Run: python -m retrieval.indexer", file=sys.stderr)
         logger.critical("Retrieval index not found: %s", e.message)
+        return False
 
-    new_graph = None
-    if new_retriever is not None:
-        new_graph = build_graph(
-            retriever=new_retriever, llm=local_llm, grok=grok, claude=claude, cfg=cfg,
-            personality=personality, input_guard=input_guard, output_guard=output_guard,
-            generate_guard=generate_guard,
-        )
-
-    old_retriever = retriever
+    new_graph = build_graph(
+        retriever=new_retriever, llm=local_llm, grok=grok, claude=claude, cfg=cfg,
+        personality=personality, input_guard=input_guard, output_guard=output_guard,
+        generate_guard=generate_guard,
+    )
     retriever = new_retriever
     compiled_graph = new_graph
-    if old_retriever is not None and old_retriever is not new_retriever:
-        try:
-            old_retriever.close()
-        except Exception:
-            logger.warning("hot-init close failed for previous retriever", exc_info=True)
-
-    return compiled_graph is not None
+    return True
 
 
 _init_retrieval(boot=True)
@@ -937,7 +919,7 @@ def _run_index_build() -> None:
                 _index_build["state"] = "done"
             else:
                 _index_build["state"] = "error"
-                _index_build["error"] = "Build finished but no index was produced."
+                _index_build["error"] = "Build finished but the new index could not be opened."
     except Exception as e:  # noqa: BLE001 -- surfaced via /index/status, never raised into a request
         logger.exception("Index build failed")
         with _INDEX_BUILD_LOCK:

@@ -443,7 +443,7 @@ class TestIndexBuildWorker:
 
     def test_build_that_produces_no_index_is_an_error_not_a_success(self, idle_client):
         """build_index returning None is not proof of success -- it always
-        returns None. The real check is whether a graph now exists."""
+        returns None. The new graph must load even if an old one is serving."""
         saved = gate.compiled_graph
         saved_retriever = gate.retriever
         try:
@@ -452,7 +452,7 @@ class TestIndexBuildWorker:
                  patch.object(gate, "_init_retrieval", return_value=False):
                 gate._run_index_build()
             assert gate._index_build["state"] == "error"
-            assert "no index" in gate._index_build["error"].lower()
+            assert "new index could not be opened" in gate._index_build["error"].lower()
         finally:
             gate.compiled_graph = saved
             gate.retriever = saved_retriever
@@ -525,30 +525,46 @@ class TestIndexBuildWorker:
             gate.compiled_graph = saved_graph
             gate.retriever = saved_retriever
 
-    def test_hot_init_closes_previous_retriever(self, idle_client):
-        """Each successful rebuild should release the previous retriever's
-        resources instead of leaking it (no-op for ChromaDB, closes the psycopg
-        connection for pgvector)."""
-        from unittest.mock import MagicMock
+    def test_hot_init_keeps_serving_if_new_reader_cannot_open(self, idle_client, monkeypatch):
+        old_graph, old_reader = object(), object()
+        monkeypatch.setattr(gate, "compiled_graph", old_graph)
+        monkeypatch.setattr(gate, "retriever", old_reader)
+        with patch.object(gate, "HybridRetriever", side_effect=gate.IndexNotFoundError("missing generation")):
+            assert not gate._init_retrieval()
+        assert gate.compiled_graph is old_graph
+        assert gate.retriever is old_reader
 
-        saved_graph = gate.compiled_graph
-        saved_retriever = gate.retriever
-        old_retriever = MagicMock()
-        new_retriever = object()
-        new_graph = object()
-        gate.retriever = old_retriever
+    def test_hot_init_releases_old_reader_only_after_worker_finishes(self, idle_client, test_config):
+        """An executor can hold the old graph even after the HTTP request times out."""
+        import gc
+        import json
+        from pathlib import Path
+        from unittest.mock import Mock
 
+        from retrieval.hybrid_search import HybridRetriever
+
+        cfg, path = test_config
+        manifest = Path(cfg["indexing"]["bm25_path"])
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(json.dumps({
+            "chunks": ["old"], "tokenized_corpus": [["old"]], "metadata": [{}],
+        }), encoding="utf-8")
+        backend = Mock(spec=["close"])
+        saved = gate.retriever, gate.compiled_graph
         try:
-            with patch("retrieval.indexer.build_index"), \
-                 patch.object(gate, "HybridRetriever", return_value=new_retriever), \
-                 patch.object(gate, "build_graph", return_value=new_graph):
-                gate._init_retrieval()
-            assert gate.retriever is new_retriever
-            assert gate.compiled_graph is new_graph
-            old_retriever.close.assert_called_once()
+            with patch("retrieval.hybrid_search.get_vector_reader", return_value=backend):
+                gate.retriever = HybridRetriever(path)
+            # The graph's retrieve node keeps a bound method or partial alive.
+            gate.compiled_graph = gate.retriever.hybrid_search
+            worker = gate.compiled_graph
+            with patch.object(gate, "HybridRetriever"), patch.object(gate, "build_graph"):
+                assert gate._init_retrieval()
+            backend.close.assert_not_called()
+            del worker
+            gc.collect()
+            backend.close.assert_called_once()
         finally:
-            gate.compiled_graph = saved_graph
-            gate.retriever = saved_retriever
+            gate.retriever, gate.compiled_graph = saved
 
 
 class TestIndexProgressHandler:

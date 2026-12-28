@@ -36,7 +36,7 @@ from utils.sanitizer import sanitize_chunk  # noqa: E402
 
 from .embeddings import embedding_fingerprint, get_embeddings_batch, get_token_counter  # noqa: E402
 from .stemmer import tokenize_and_stem  # noqa: E402
-from .vector_store import get_vector_writer, register_generation, vector_backend  # noqa: E402
+from .vector_store import discard_unpublished, get_vector_writer, register_generation, vector_backend  # noqa: E402
 
 logger = logging.getLogger(__name__)
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -264,7 +264,27 @@ def build_index(config_path: str = "config.yaml") -> None:
             if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_BUSY:
                 raise RuntimeError("Another index build is in progress") from exc
             raise
+        _recover_staging_file(target, lock)
         _build_locked(cfg, config_path_str, lock)
+
+
+def _recover_staging_file(target: Path, lock: sqlite3.Connection) -> None:
+    """Recover the exact temporary file left by a killed publisher, never glob the directory."""
+    lock.execute("CREATE TABLE IF NOT EXISTS manifest_stage (name TEXT, device TEXT, inode TEXT)")
+    row = lock.execute("SELECT name, device, inode FROM manifest_stage").fetchone()
+    if row is None:
+        return
+    name, device, inode = row
+    if Path(name).name == name and name.startswith(f".{target.name}.") and name.endswith(".tmp"):
+        stage = target.with_name(name)
+        try:
+            info = stage.lstat()
+            if (stat.S_ISREG(info.st_mode) and info.st_ino and
+                    (str(info.st_dev), str(info.st_ino)) == (device, inode)):
+                stage.unlink()
+        except FileNotFoundError:
+            pass  # The usual case: the atomic rename already consumed the file.
+    lock.execute("DELETE FROM manifest_stage")
 
 
 def _build_locked(cfg: dict, config_path_str: str, lock: sqlite3.Connection) -> None:
@@ -382,7 +402,7 @@ def _build_locked(cfg: dict, config_path_str: str, lock: sqlite3.Connection) -> 
             # Only reset's successful return proves we created this generation.
             if isinstance(generation, str):
                 try:
-                    writer.discard(generation)
+                    discard_unpublished(lock, Path(bm25_path), writer)
                 except Exception:
                     logger.warning("Could not remove unpublished vector generation %s", generation, exc_info=True)
             raise
@@ -397,6 +417,12 @@ def _publish_manifest(bm25_target: Path, bm25_payload: dict[str, object], lock: 
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=bm25_target.parent,
                                          prefix=f".{bm25_target.name}.", suffix=".tmp", delete=False) as f:
             bm25_tmp = Path(f.name)
+            # Record the sibling before writing any corpus bytes. Do not make
+            # success depend on another SQLite write after os.replace.
+            info = bm25_tmp.lstat()
+            lock.execute("INSERT INTO manifest_stage VALUES (?, ?, ?)",
+                         (bm25_tmp.name, str(info.st_dev), str(info.st_ino)))
+            lock.commit()
             json.dump(bm25_payload, f)
             # Push the bytes to disk before the rename (as utils/personality.py
             # does for soul.md): without it a power loss can commit the rename
@@ -404,7 +430,6 @@ def _publish_manifest(bm25_target: Path, bm25_payload: dict[str, object], lock: 
             # vector_collection pointer that makes the new generation live.
             f.flush()
             os.fsync(f.fileno())
-        lock.commit()
         os.replace(bm25_tmp, bm25_target)
     except BaseException:
         if bm25_tmp is not None:

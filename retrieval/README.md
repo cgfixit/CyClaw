@@ -56,16 +56,24 @@ keyword signal.
   rebuild keeps the old retriever serving until the new one is ready.
   The gateway, CLI and sync indexer share one build lock beside the BM25 file.
   An overlapping writer receives a busy error. Standalone indexing requires a server restart to load the new index.
-- Give each library its own BM25 path. Its persistent SQLite `.lock` file
-  records the exact vector generations it creates, scoped to that path and
-  store. A build reclaims retired names only when the published generation
-  belongs to the same set. The writer commits ownership before replacing the
-  manifest and holds the exclusive lock across both steps. On a caught failure
-  it tries to remove only its own unpublished build. Fixed names, staging objects and generations
-  created before this tracking began stay intact. A lost lock file, moved
-  index, unreadable manifest or abrupt interruption can leave extra vectors
-  for manual cleanup. Upgrade all writers before sharing storage. Older
-  indexers still delete by name pattern.
+- Give each library its own BM25 path. Keep its SQLite `.lock` database and
+  sibling `.cyclaw-*.pin` files together. A reader holds a shared lock on its
+  generation until close or exit. A later build skips busy or missing pins.
+  It checks the recorded store, manifest path and collection UUID or table
+  marker before deleting retired data. Names alone grant no cleanup rights.
+- The writer records ownership before embedding and keeps the exclusive build
+  lock through the atomic rename. After a stopped process, the next build
+  checks the recorded temporary file's name and file identity before removing
+  it. An interrupted generation can be reclaimed once this library has a
+  recognized live pointer. A crash before registration can leave an untracked
+  object. Missing records, pre-upgrade objects and ambiguous ownership require
+  manual review.
+- Upgrade all readers and writers together. Old readers do not hold pins and
+  old writers can delete by name pattern. Reader protection requires the same
+  manifest directory with working SQLite locks. A copied manifest or a separate
+  host with its own copy does not protect the original generation. Build a
+  separate index for an independent library. Restart standalone readers to
+  see updates. A failed gateway reload leaves its previous graph available.
 - All values live in `config.yaml`, with one deliberate exception: the
   query-embedding LRU cache size is fixed at import time by `functools.lru_cache`
   (default `2048` in `embeddings.py`), so it is overridable only via the
@@ -96,8 +104,8 @@ remains retrieval-only. See the [NeMo reference](../docs/NeMo/README.md).
 An empty corpus or a corpus that yields no chunks stops a rebuild before publication. The last usable index still contains the previous documents. To intentionally remove a library from search:
 
 1. Stop the gateway and all MCP processes serving this library. Stop scheduled sync, index builds and other writers for this library.
-2. Resolve the configured `indexing.bm25_path` and vector storage paths relative to the configuration file. Confirm ownership before deleting any data. Delete this library’s BM25 file.
-3. For Chroma, remove the configured `indexing.chroma_path` directory only when the entire directory belongs to this library. For a shared store, use Chroma’s collection administration to delete only this library’s verified collections, including retired generations. For pgvector, inspect the configured database and schema and remove only tables verified to belong to this library, including retired generations. A shared name prefix alone does not establish ownership.
+2. Resolve the configured `indexing.bm25_path` and vector storage paths relative to the configuration file. Confirm ownership before deleting any data. Delete this library’s BM25 file and check for interrupted staging files that can contain corpus text.
+3. For Chroma, remove the configured `indexing.chroma_path` directory only when the entire directory belongs to this library. For a shared store, use Chroma’s collection administration to delete only this library’s verified collections, including retired generations. For pgvector, inspect the configured database and schema and remove only tables verified to belong to this library, including retired generations. A shared name prefix alone does not establish ownership. Remove only this library’s verified pin files and lock database after retiring its vectors.
 4. Remove any unwanted source documents before re-enabling writers. Restart the gateway. With no BM25 file, the gateway reports `index_ready: false` and queries return `503 INDEX_NOT_FOUND`; the MCP process requires a built index to start. After a replacement library is indexed, start fresh readers and check that a distinctive phrase from the old library yields no old source.
 
 This procedure clears search data. Embedding caches, backups and exported copies have separate lifecycles.

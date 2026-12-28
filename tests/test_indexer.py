@@ -353,6 +353,32 @@ class TestBuildIndexBm25Atomicity:
         self._build(config_path)
         assert json.loads((tmp_path / "bm25.json").read_text())["chunks"] == ["synthetic library"]
 
+    @pytest.mark.parametrize("replace_stage", [False, True])
+    def test_recovery_only_unlinks_the_interrupted_builds_file(self, tmp_path, replace_stage):
+        corpus = tmp_path / "corpus"
+        corpus.mkdir()
+        (corpus / "a.md").write_text("synthetic library", encoding="utf-8")
+        config_path = self._write_config(tmp_path, corpus)
+        # Leave the staged manifest behind as a hard process stop would.
+        with (
+            patch("retrieval.indexer.os.replace", side_effect=OSError("interrupted")),
+            patch("retrieval.indexer.Path.unlink"),
+            pytest.raises(OSError, match="interrupted"),
+        ):
+            self._build(config_path)
+        stage, = tmp_path.glob(".bm25.json.*.tmp")
+        other = tmp_path / ".bm25.json.unrelated.tmp"
+        other.write_text("unrelated", encoding="utf-8")
+        if replace_stage:
+            stage.rename(tmp_path / "original")
+            stage.write_text("replacement", encoding="utf-8")
+        self._build(config_path)
+        assert other.read_text(encoding="utf-8") == "unrelated"
+        if replace_stage:
+            assert stage.read_text(encoding="utf-8") == "replacement"
+        else:
+            assert not stage.exists()
+
     def test_successful_build_leaves_no_tmp_sibling(self, tmp_path):
         corpus = tmp_path / "corpus"
         corpus.mkdir()

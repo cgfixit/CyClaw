@@ -26,6 +26,8 @@ import os
 import re
 import sqlite3
 import uuid
+import weakref
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -121,6 +123,49 @@ def _published_generation(path: Path) -> str | None:
     return name if isinstance(name, str) and name else None
 
 
+def _pin_path(manifest: Path, name: str) -> Path:
+    # Collection names can exceed a filesystem component's length limit.
+    key = hashlib.sha256(name.encode()).hexdigest()
+    return manifest.with_name(f".cyclaw-{key}.pin")
+
+
+def _pin_reader(manifest: Path, name: str) -> sqlite3.Connection | None:
+    """Take a shared SQLite lock before opening the backend, even across processes."""
+    pin = _pin_path(manifest, name)
+    if not pin.exists():
+        return None  # Legacy generations without a pin are never reclaimed.
+    try:
+        conn = sqlite3.connect(pin.absolute().as_uri() + "?mode=ro", uri=True, timeout=0, check_same_thread=False)
+        try:
+            conn.execute("BEGIN")
+            conn.execute("SELECT * FROM sqlite_master").fetchall()
+            return conn
+        except BaseException:
+            conn.close()
+            raise
+    except sqlite3.Error as exc:
+        raise IndexNotFoundError("Vector generation is being retired or its reader lock is unavailable") from exc
+
+
+def _retire(manifest: Path, writer: _ChromaWriter | _PgVectorWriter, name: str, identity: str) -> bool:
+    """Only a writer with exclusive access may retire this particular object."""
+    pin = _pin_path(manifest, name)
+    try:
+        with closing(sqlite3.connect(pin.absolute().as_uri() + "?mode=rw", uri=True, timeout=0)) as conn:
+            conn.execute("BEGIN EXCLUSIVE")
+            writer.discard(name, identity)
+        pin.unlink(missing_ok=True)
+    except sqlite3.Error:
+        # A reader may be using it, or the pin may be missing. Leave it alone.
+        return False
+    except Exception:
+        # A busy backend (including a PostgreSQL NOWAIT conflict) must not
+        # make maintenance of old generations a prerequisite for publication.
+        logger.warning("Deferred vector generation cleanup for %s", name, exc_info=True)
+        return False
+    return True
+
+
 def register_generation(
     lock: sqlite3.Connection, cfg: dict, writer: _ChromaWriter | _PgVectorWriter,
 ) -> None:
@@ -138,20 +183,41 @@ def register_generation(
     # must never apply an old cleanup record to a different backend object.
     scope = (str(path.absolute()), vector_backend(cfg), *writer.storage_scope())
     owner = hashlib.sha256(json.dumps(scope).encode()).hexdigest()
+    # Pre-upgrade rows contain only names. They cannot authorize a drop.
     lock.execute(
-        "CREATE TABLE IF NOT EXISTS vector_generations ("
-        "owner TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (owner, name))"
+        "CREATE TABLE IF NOT EXISTS vector_ownership ("
+        "owner TEXT NOT NULL, name TEXT NOT NULL, identity TEXT NOT NULL, PRIMARY KEY (owner, name))"
     )
-    owned = {row[0] for row in lock.execute("SELECT name FROM vector_generations WHERE owner = ?", (owner,))}
-    lock.execute("INSERT INTO vector_generations (owner, name) VALUES (?, ?)", (owner, name))
-    if not owned:
-        return
+    owned = dict(lock.execute("SELECT name, identity FROM vector_ownership WHERE owner = ?", (owner,)))
+    pin = _pin_path(path, name)
+    pin.touch(mode=0o600, exist_ok=False)
+    try:
+        lock.execute("INSERT INTO vector_ownership VALUES (?, ?, ?)", (owner, name, writer.identity))
+        # Keep the exclusive build lock across this commit so a killed
+        # embedding worker leaves a recoverable generation.
+        lock.commit()
+    except BaseException:
+        lock.rollback()
+        pin.unlink(missing_ok=True)
+        raise
     live = _published_generation(path)
-    if live is None or live not in owned:
+    if live not in owned:
         return
-    for retired in owned - {live}:
-        writer.discard(retired)
-        lock.execute("DELETE FROM vector_generations WHERE owner = ? AND name = ?", (owner, retired))
+    for retired, identity in owned.items():
+        if retired != live and _retire(path, writer, retired, identity):
+            lock.execute("DELETE FROM vector_ownership WHERE owner = ? AND name = ?", (owner, retired))
+
+
+def discard_unpublished(lock: sqlite3.Connection, manifest: Path, writer: _ChromaWriter | _PgVectorWriter) -> None:
+    """Clean up a failed build without treating a successful rename as reversible."""
+    name = writer.generation
+    if not isinstance(name, str) or _published_generation(manifest) == name:
+        return
+    writer.discard(name, writer.identity)
+    deleted = lock.execute("DELETE FROM vector_ownership WHERE name = ? AND identity = ?", (name, writer.identity))
+    if deleted.rowcount:
+        lock.commit()
+        _pin_path(manifest, name).unlink(missing_ok=True)
 
 
 def _pg_dsn(cfg: dict) -> str:
@@ -218,6 +284,7 @@ class _ChromaWriter:
         metadata = {"hnsw:space": "cosine", **(fingerprint or {})}
         self.generation = f"{self._prefix}{_GEN_TAG}{_generation_token()}"
         self._collection = self._client.create_collection(self.generation, metadata=metadata)
+        self.identity = str(self._collection.id)
 
     def add(self, ids: list[str], documents: list[str], embeddings: Any, metadatas: list[dict]) -> None:
         self._collection.add(documents=documents, embeddings=embeddings, metadatas=metadatas, ids=ids)
@@ -231,16 +298,26 @@ class _ChromaWriter:
     def storage_scope(self) -> tuple[str, ...]:
         return str(Path(self._chroma_path).resolve()), self._collection_name
 
-    def discard(self, name: str) -> None:
+    def discard(self, name: str, identity: str) -> None:
         """Delete one recorded generation in this collection family."""
         import chromadb
 
         if not re.fullmatch(re.escape(self._prefix) + _GEN_TAG + f"[0-9a-f]{{{_GEN_TOKEN_LEN}}}", name):
             return
+        # Chroma modifies by UUID but deletes by name. A deterministic
+        # retirement name lets a retry finish a previously interrupted move.
+        retired = "cyclaw_retired_" + uuid.UUID(identity).hex
         try:
-            self._client.delete_collection(name)
+            collection = self._client.get_collection(name)
         except chromadb.errors.NotFoundError:
-            pass  # A previous cleanup may have finished before the lock committed.
+            collection = None
+        if collection is not None and str(collection.id) == identity:
+            collection.modify(name=retired)
+        try:
+            if str(self._client.get_collection(retired).id) == identity:
+                self._client.delete_collection(retired)
+        except chromadb.errors.NotFoundError:
+            pass  # Already removed, or the old name now belongs to someone else.
 
     def close(self) -> None:
         pass
@@ -252,6 +329,8 @@ class _ChromaReader:
     ``name`` is the generation bm25.json was built with; None (a bm25.json
     from before generations) opens the configured collection name.
     """
+
+    _unpin: weakref.finalize | None = None
 
     def __init__(self, cfg: dict, name: str | None = None):
         import chromadb
@@ -289,10 +368,7 @@ class _ChromaReader:
         return {key: str(metadata.get(key, "")) for key in _FINGERPRINT_KEYS}
 
     def query(self, embedding: Any, k: int) -> list[dict]:
-        # Bound to one generation for this reader's life. If a later build has
-        # deleted it, the NotFoundError reaches hybrid_search's designed
-        # degrade: re-resolving to another generation here would pair these
-        # vectors with a different build's BM25 leg.
+        # Never follow a replacement: that would mix two different builds.
         results = self._collection.query(query_embeddings=[embedding], n_results=k)
         out: list[dict] = []
         if results["documents"] and results["documents"][0]:
@@ -309,11 +385,14 @@ class _ChromaReader:
         return out
 
     def close(self) -> None:
-        pass
+        if self._unpin is not None:
+            self._unpin()
 
 
 # ================================================================ pgvector (opt-in)
 class _PgVectorBase:
+    _unpin: weakref.finalize | None = None
+
     def __init__(self, cfg: dict):
         self._dsn = _pg_dsn(cfg)
         if not self._dsn:
@@ -341,6 +420,8 @@ class _PgVectorBase:
         return self._conn
 
     def close(self) -> None:
+        if self._unpin is not None:
+            self._unpin()
         if self._conn is not None:
             try:
                 self._conn.close()
@@ -372,7 +453,10 @@ class _PgVectorWriter(_PgVectorBase):
         # The table name is code-generated and the dimension an int. Build the
         # HNSW index AFTER the bulk load (finalize) — far faster than
         # maintaining it row-by-row during insert.
+        from psycopg import sql
+
         table = f"{_PG_TABLE}_g{_generation_token()}"
+        self.identity = "cyclaw:" + uuid.uuid4().hex
         with conn.transaction():
             conn.execute(
                 f"CREATE TABLE {table} ("
@@ -386,6 +470,7 @@ class _PgVectorWriter(_PgVectorBase):
                 ")"
             )
             conn.execute(f"CREATE INDEX {table}_src ON {table} (source, chunk_id)")
+            conn.execute(sql.SQL("COMMENT ON TABLE {} IS {}").format(sql.Identifier(table), sql.Literal(self.identity)))
         self.generation = table
 
     def add(self, ids: list[str], documents: list[str], embeddings: Any, metadatas: list[dict]) -> None:
@@ -423,7 +508,7 @@ class _PgVectorWriter(_PgVectorBase):
         database, schema = conn.execute("SELECT current_database(), current_schema()").fetchone()
         return conn.info.host, str(conn.info.port), database, schema
 
-    def discard(self, name: str) -> None:
+    def discard(self, name: str, identity: str) -> None:
         """Delete one recorded generation, never falling through the schema search path."""
         from psycopg import sql
 
@@ -431,7 +516,15 @@ class _PgVectorWriter(_PgVectorBase):
             return
         conn = self._connection()
         schema = conn.execute("SELECT current_schema()").fetchone()[0]
-        conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(schema, name)))
+        table = sql.Identifier(schema, name)
+        with conn.transaction():
+            qualified = table.as_string(conn)
+            if conn.execute("SELECT to_regclass(%s)", (qualified,)).fetchone()[0] is None:
+                return
+            conn.execute(sql.SQL("LOCK TABLE {} IN ACCESS EXCLUSIVE MODE NOWAIT").format(table))
+            marker = conn.execute("SELECT obj_description(to_regclass(%s), 'pg_class')", (qualified,)).fetchone()[0]
+            if marker == identity:
+                conn.execute(sql.SQL("DROP TABLE {}").format(table))
 
 
 class _PgVectorReader(_PgVectorBase):
@@ -512,6 +605,13 @@ def get_vector_reader(cfg: dict, name: str | None = None):
     ``name`` is the vector generation bm25.json records (its
     ``vector_collection`` key); None opens the legacy fixed name.
     """
-    if vector_backend(cfg) == "pgvector":
-        return _PgVectorReader(cfg, name)
-    return _ChromaReader(cfg, name)
+    manifest = cfg["indexing"].get("bm25_path")
+    pin = _pin_reader(Path(manifest), name) if manifest and name else None
+    try:
+        reader = _PgVectorReader(cfg, name) if vector_backend(cfg) == "pgvector" else _ChromaReader(cfg, name)
+    except BaseException:
+        if pin is not None:
+            pin.close()
+        raise
+    reader._unpin = weakref.finalize(reader, pin.close) if pin is not None else None
+    return reader

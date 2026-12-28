@@ -107,8 +107,12 @@ trade is **local-first vs. consolidate-on-Postgres**. Keep ChromaDB unless you a
 intentionally running server-backed.
 
 The BM25 file names the active `kb_chunks_g<12 hex>` table. Keep a distinct
-BM25 path and its adjacent `.lock` database for each library. Cleanup only
-drops recorded retired tables in the current schema. See the
+BM25 path, adjacent `.lock` database and hidden reader pins for each library.
+All readers of a generation need access to the same lock-capable manifest
+directory. Independent copies on separate hosts cannot coordinate reader
+lifetimes. Each new table has a random ownership marker in its table comment.
+Cleanup checks the marker under an exclusive table lock and defers busy tables.
+Replacing the comment prevents automatic cleanup. See the
 [retrieval guide](../retrieval/README.md#clear-a-library) for older tables.
 
 Each table contains `id`, `source`, `chunk_id`, `source_sha256`, `content`,

@@ -9,6 +9,7 @@ import heapq
 import json
 import logging
 import math
+import weakref
 from collections.abc import Iterable, Sequence
 from functools import lru_cache
 from pathlib import Path
@@ -25,7 +26,7 @@ from .indexer import _anchor_index_paths, _resolve_config_path
 from .rerank import rerank_scores
 from .results import SearchResult
 from .stemmer import tokenize_and_stem
-from .vector_store import get_vector_reader, parse_stem_tags, vector_backend
+from .vector_store import _published_generation, get_vector_reader, parse_stem_tags, vector_backend
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +96,9 @@ class HybridRetriever:
             self.cfg = _anchor_index_paths(yaml.safe_load(f), resolved_config_path)
 
         self.config_path = str(resolved_config_path)
+        self._open_snapshot(retry=True)
+
+    def _open_snapshot(self, *, retry: bool) -> None:
         bm25_path = self.cfg["indexing"]["bm25_path"]
 
         # Semantic backend is pluggable (ChromaDB default, or pgvector). The reader
@@ -109,6 +113,8 @@ class HybridRetriever:
         # project-generated (retrieval/indexer.py) and read from a config-controlled
         # path — not from user-supplied input.
         resolved = Path(bm25_path).resolve()
+        # Pin next to the file we actually read, including absolute aliases.
+        self.cfg["indexing"]["bm25_path"] = str(resolved)
         if not resolved.is_file():
             raise IndexNotFoundError(f"BM25 index path is not a regular file: {bm25_path}")
         with open(resolved, encoding="utf-8") as f:  # DevSkim: ignore DS161085 - project-generated index
@@ -145,10 +151,24 @@ class HybridRetriever:
                     "Rebuild with python -m retrieval.indexer."
                 )
         vector_name = bm25_data.get("vector_collection")
-        self._vector_reader = get_vector_reader(
-            self.cfg, vector_name if isinstance(vector_name, str) else None
-        )
-        self._check_embedding_fingerprint()
+        try:
+            self._vector_reader = get_vector_reader(
+                self.cfg, vector_name if isinstance(vector_name, str) else None
+            )
+        except IndexNotFoundError:
+            # Publication and retirement may both finish while BM25 is loading.
+            # Retry the entire pair once, never just the semantic half.
+            if retry and _published_generation(resolved) != vector_name:
+                return self._open_snapshot(retry=False)
+            raise
+        # A queued or timed-out worker can retain the previous graph. Keep its
+        # pin and PostgreSQL connection alive until the last user lets go.
+        self._release = weakref.finalize(self, self._vector_reader.close)
+        try:
+            self._check_embedding_fingerprint()
+        except BaseException:
+            self.close()
+            raise
 
         self.top_k_semantic = self.cfg["retrieval"]["top_k_semantic"]
         self.top_k_keyword = self.cfg["retrieval"]["top_k_keyword"]
@@ -254,12 +274,8 @@ class HybridRetriever:
             )
 
     def close(self) -> None:
-        """Close the underlying vector store connection.
-
-        No-op for ChromaDB (embedded, no persistent connection). For pgvector
-        the psycopg connection is released so the OS reclaims the socket.
-        """
-        self._vector_reader.close()
+        """Release the generation pin and backend connection when no longer used."""
+        self._release()
 
     def semantic_search(self, query: str, k: int | None = None) -> list[SearchResult]:
         if k is None:
