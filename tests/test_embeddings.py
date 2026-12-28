@@ -272,6 +272,7 @@ class TestOfflineEligibility:
         # so assertions on "was it set" are never polluted by outside state.
         monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
         monkeypatch.delenv("TRANSFORMERS_OFFLINE", raising=False)
+        monkeypatch.delenv("DISABLE_SAFETENSORS_CONVERSION", raising=False)
 
     def test_not_cached_when_probe_returns_none(self, monkeypatch):
         monkeypatch.setattr(
@@ -328,8 +329,21 @@ class TestOfflineEligibility:
         assert embeddings._model_offline_eligible(name, cache, minilm_snapshot.name)
         assert not embeddings._model_offline_eligible(name, cache, "b" * 40)
 
-    def test_interrupted_minilm_download_can_resume(self, tmp_path, monkeypatch, minilm_snapshot):
-        (minilm_snapshot / "model.safetensors").unlink()
+    @pytest.mark.parametrize(("original", "alternate"), [
+        ("model.safetensors", "pytorch_model.bin"),
+        ("tokenizer.json", "vocab.txt"),
+    ])
+    def test_cached_minilm_alternatives_stay_local(self, tmp_path, monkeypatch, minilm_snapshot, original, alternate):
+        (minilm_snapshot / original).rename(minilm_snapshot / alternate)
+        ctor = Mock()
+        monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=ctor))
+        embeddings._load_model("all-MiniLM-L6-v2", str(tmp_path / "hub"), False, "")
+        assert ctor.call_args.kwargs["local_files_only"] is True
+        assert os.environ["DISABLE_SAFETENSORS_CONVERSION"] == "1"
+
+    @pytest.mark.parametrize("missing", ["model.safetensors", "tokenizer.json"])
+    def test_interrupted_minilm_download_can_resume(self, tmp_path, monkeypatch, minilm_snapshot, missing):
+        (minilm_snapshot / missing).unlink()
         ctor = Mock()
         monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=ctor))
         embeddings._load_model("all-MiniLM-L6-v2", str(tmp_path / "hub"), False, "")

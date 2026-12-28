@@ -51,8 +51,9 @@ _MINILM_REPO = f"sentence-transformers/{_MINILM_NAME}"
 # The Hub may cache config.json before downloading the weights. An interrupted
 # install still needs to fetch the missing files on the next attempt.
 _MINILM_PROBES = (
-    "config.json", "model.safetensors", "modules.json", "tokenizer.json",
-    "sentence_bert_config.json", "1_Pooling/config.json",
+    ("config.json",), ("modules.json",), ("sentence_bert_config.json",), ("1_Pooling/config.json",),
+    ("model.safetensors", "pytorch_model.bin"),
+    ("tokenizer.json", "vocab.txt"),
 )
 
 # sentence-transformers auto-selects a device via its own get_device_name()
@@ -105,17 +106,18 @@ def _model_offline_eligible(model_name: str, cache_dir: str, revision: str | Non
     except ImportError:
         return False
     try:
-        filenames = _MINILM_PROBES if model_name == _MINILM_REPO else ("config.json",)
-        for filename in filenames:
+        def cached(filename: str) -> bool:
             hit = try_to_load_from_cache(
                 repo_id=model_name, filename=filename, cache_dir=cache_dir or None, revision=revision
             )
             # None and the Hub's negative-cache sentinel both mean unavailable.
-            if not isinstance(hit, str):
-                return False
+            return isinstance(hit, str)
+
+        if model_name != _MINILM_REPO:
+            return cached("config.json")
+        return all(any(cached(name) for name in alternatives) for alternatives in _MINILM_PROBES)
     except Exception:  # noqa: BLE001 -- a probe failure must never block model load
         return False
-    return True
 
 
 def resolve_cache_dir(config_path: str, cache_dir: str | None) -> str:
@@ -243,6 +245,10 @@ def _load_model(model_name: str, cache_dir: str, offline_after_index: bool, conf
     if eligible:
         os.environ["HF_HUB_OFFLINE"] = "1"
         os.environ["TRANSFORMERS_OFFLINE"] = "1"
+        if cache_id == _MINILM_REPO:
+            # Transformers may check the Hub in a conversion thread for .bin
+            # weights even with local_files_only if it imported the Hub earlier.
+            os.environ["DISABLE_SAFETENSORS_CONVERSION"] = "1"
 
     from sentence_transformers import SentenceTransformer
 

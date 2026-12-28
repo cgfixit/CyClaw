@@ -897,8 +897,7 @@ PowerShell, pip, the hf CLI, Homebrew) are opted out too, but tracked as a
 separate class — a version check is egress, not telemetry. None of this is a
 network kill switch: CyClaw's intentional egress (cloud fallbacks, channels,
 sync) is governed by its own gates, classified in SECURITY.md.
-`HF_HUB_OFFLINE`/`TRANSFORMERS_OFFLINE` are the one deliberate exception:
-CyClaw sets those two itself, but only once it has confirmed the embedding
+CyClaw also sets `HF_HUB_OFFLINE` and `TRANSFORMERS_OFFLINE`, but only once it has confirmed the embedding
 model is already cached on disk (or, with the opt-in
 `models.embeddings.offline_after_index` flag enabled, once a retrieval index
 has already been built — #1255 Phase B, default `false`), so a brand-new
@@ -906,7 +905,11 @@ install can still complete its one-time model download.
 
 On restart, the shipped `all-MiniLM-L6-v2` embedder looks up its files under
 `sentence-transformers/all-MiniLM-L6-v2`. Keep the short name in your
-configuration so the existing index fingerprint still matches. Once both
+configuration so the existing index fingerprint still matches. The check
+accepts either safetensors or PyTorch weights and either the tokenizer JSON
+or its vocabulary. When loading this model locally, CyClaw also sets
+`DISABLE_SAFETENSORS_CONVERSION=1` for the process to prevent a background
+Hub lookup for PyTorch weights. Once both
 retrieval models are cached, the first query can use them without Hub
 metadata requests. An interrupted embedding download or a missing reranker
 may still need the Hub. Run a query with downloads allowed before going
