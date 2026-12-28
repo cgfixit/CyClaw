@@ -12,7 +12,7 @@ Three independent surfaces can use Postgres; each is off unless you configure a 
 |---|---|---|---|
 | Soul / personality DB | SQLite (`data/personality/cyclaw_soul.db`) | `CYCLAW_DB_URL` or `personality.database_url` | `soul_versions`, `interactions` |
 | Rate-limiter persistence | in-memory | `api.rate_limit.database_url` or `CYCLAW_RATELIMIT_DB_URL` (deliberately does **not** fall back to `CYCLAW_DB_URL` — see `gate.py`) | `rate_hits` |
-| Vector store (pgvector) | ChromaDB | `indexing.vector_backend: pgvector` + `indexing.database_url` / `CYCLAW_VECTOR_DB_URL` / `CYCLAW_DB_URL` | `kb_chunks` (+ HNSW index) |
+| Vector store (pgvector) | ChromaDB | `indexing.vector_backend: pgvector` + `indexing.database_url` / `CYCLAW_VECTOR_DB_URL` / `CYCLAW_DB_URL` | One `kb_chunks_g…` table and HNSW index per generation |
 
 > These are CyClaw's own internal stores. The separate read-only SQL connector
 > (`agentic/sqlconnect/`) that once queried an operator's own Postgres/MSSQL was
@@ -57,7 +57,7 @@ export CYCLAW_DB_URL="postgresql://cyclaw:***@db.internal:5432/cyclaw?sslmode=ve
 Then build the index (pgvector) / start the server as usual:
 
 ```bash
-python -m retrieval.indexer    # writes embeddings into kb_chunks + HNSW index
+python -m retrieval.indexer    # builds a new vector table and HNSW index
 cyclaw-server
 ```
 
@@ -106,8 +106,14 @@ within pgvector's strong range, so performance is not the deciding factor — th
 trade is **local-first vs. consolidate-on-Postgres**. Keep ChromaDB unless you are
 intentionally running server-backed.
 
-Schema: `kb_chunks(id, source, chunk_id, content, stem_tags, embedding vector(384))`
-with an HNSW `vector_cosine_ops` index built after bulk load. Cosine distance
+The BM25 file names the active `kb_chunks_g<12 hex>` table. Keep a distinct
+BM25 path and its adjacent `.lock` database for each library. Cleanup only
+drops recorded retired tables in the current schema. See the
+[retrieval guide](../retrieval/README.md#clear-a-library) for older tables.
+
+Each table contains `id`, `source`, `chunk_id`, `source_sha256`, `content`,
+`stem_tags` and an `embedding` vector (384 dimensions by default).
+The indexer builds the HNSW `vector_cosine_ops` index after bulk load. Cosine distance
 (`<=>`) with `1 - distance` reproduces ChromaDB's cosine score exactly, so RRF
 fusion and the BM25 keyword leg are unchanged. Tune `hnsw.ef_search` per query if
 recall needs it.

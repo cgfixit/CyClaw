@@ -7,6 +7,13 @@ not an assumed shape.
 
 from __future__ import annotations
 
+import json
+import shutil
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
 import pytest
 
 from utils.errors import IndexNotFoundError
@@ -68,10 +75,12 @@ def _gen_cfg(tmp_path, collection_name="cyclaw_kb"):
 def _build(cfg, rows, *, finalize=True):
     """Drive the real writer the way retrieval.indexer.build_index does; return
     the generation it wrote."""
-    from retrieval.vector_store import get_vector_writer
+    from retrieval.vector_store import get_vector_writer, register_generation
 
     writer = get_vector_writer(cfg)
     writer.reset({"model": "m", "dim": "2", "device": "cpu"})
+    with closing(sqlite3.connect(cfg["indexing"]["bm25_path"] + ".lock")) as lock, lock:
+        register_generation(lock, cfg, writer)
     writer.add(
         [f"chunk_{i}" for i in range(len(rows))],
         list(rows),
@@ -86,9 +95,6 @@ def _build(cfg, rows, *, finalize=True):
 
 def _publish(cfg, generation):
     """What build_index's atomic bm25.json replace does for the vector leg."""
-    import json
-    from pathlib import Path
-
     Path(cfg["indexing"]["bm25_path"]).write_text(json.dumps({"vector_collection": generation}), encoding="utf-8")
 
 
@@ -169,9 +175,7 @@ class TestChromaGenerations:
         second = _build(cfg, ["v2"])
         assert _collections(cfg) == {first, second}
 
-    def test_legacy_collections_stay_live_until_a_generation_is_published(self, tmp_path):
-        import json
-
+    def test_unowned_legacy_and_generated_collections_survive_rebuilds(self, tmp_path):
         import chromadb
         from chromadb.config import Settings
 
@@ -186,17 +190,22 @@ class TestChromaGenerations:
             metadatas=[{"source": "s.md", "chunk_id": 0}],
         )
         client.create_collection("cyclaw_kb_staging")
+        client.create_collection("cyclaw_kb__gen_123456789abc")
+        unowned = _collections(cfg)
         (tmp_path / "bm25.json").write_text(json.dumps({"chunks": []}), encoding="utf-8")
 
         first = _build(cfg, ["v1"])
         # A bm25.json without the key was built with the fixed name, so that
         # collection is live and a reader with no name still opens it.
-        assert _collections(cfg) == {"cyclaw_kb", first}
+        assert _collections(cfg) == unowned | {first}
         assert _texts(get_vector_reader(cfg)) == ["legacy"]
 
         _publish(cfg, first)
         second = _build(cfg, ["v2"])
-        assert _collections(cfg) == {first, second}
+        _publish(cfg, second)
+        third = _build(cfg, ["v3"])
+        assert _collections(cfg) == unowned | {second, third}
+        assert _texts(get_vector_reader(cfg)) == ["legacy"]
 
     def test_generation_carries_the_fingerprint(self, tmp_path):
         from retrieval.vector_store import get_vector_reader
@@ -219,14 +228,74 @@ class TestChromaGenerations:
         assert _texts(get_vector_reader(cfg, second)) == ["v2"]
 
 
+def test_builds_sharing_a_chroma_namespace_only_retire_their_own_vectors(test_config, tmp_path):
+    """Even an unsuccessful second build must leave both kinds of reader working."""
+    from retrieval.hybrid_search import HybridRetriever
+    from retrieval.indexer import build_index
+
+    cfg, _ = test_config
+    manifest = Path(cfg["indexing"]["bm25_path"])
+
+    def library(name, target):
+        corpus = tmp_path / name
+        corpus.mkdir()
+        (corpus / "a.md").write_text(name, encoding="utf-8")
+        cfg["corpus"]["path"] = str(corpus)
+        cfg["indexing"]["bm25_path"] = str(target)
+        path = tmp_path / f"{name}.yaml"
+        path.write_text(json.dumps(cfg), encoding="utf-8")
+        return str(path)
+
+    with (
+        patch("retrieval.indexer.get_embeddings_batch", return_value=[[1.0, 0.0]]) as embed,
+        patch("retrieval.hybrid_search.get_embedding", return_value=[1.0, 0.0]),
+    ):
+        original = library("alpha", manifest)
+        build_index(original)
+        before = manifest.read_bytes()
+        with closing(HybridRetriever(original)) as serving:
+            other = tmp_path / "other.json"
+            path = library("beta", other)
+            embed.side_effect = RuntimeError("embedding failed")
+            with pytest.raises(RuntimeError, match="embedding failed"):
+                build_index(path)
+            assert not other.exists()
+            assert [h.text for h in serving.semantic_search("alpha")] == ["alpha"]
+            with closing(HybridRetriever(original)) as fresh:
+                assert [h.text for h in fresh.semantic_search("alpha")] == ["alpha"]
+            embed.side_effect = None
+            build_index(path)
+            build_index(path)
+            assert manifest.read_bytes() == before
+            assert [h.text for h in serving.semantic_search("alpha")] == ["alpha"]
+            with closing(HybridRetriever(original)) as fresh, closing(HybridRetriever(path)) as second:
+                assert [h.text for h in fresh.semantic_search("alpha")] == ["alpha"]
+                assert [h.text for h in second.semantic_search("beta")] == ["beta"]
+            assert len(_collections(cfg)) == 3  # A, B and the generation B just replaced
+
+
+def test_copying_a_manifest_and_its_lock_cannot_transfer_cleanup_rights(tmp_path):
+    from retrieval.vector_store import get_vector_reader
+
+    cfg = _gen_cfg(tmp_path)
+    first = _build(cfg, ["old"])
+    _publish(cfg, first)
+    second = _build(cfg, ["active"])
+    # A copy taken before publication names the previous generation. Its
+    # stale view must never authorize deleting the original's new one.
+    other = _gen_cfg(tmp_path)
+    other["indexing"]["bm25_path"] = str(tmp_path / "copy.json")
+    for suffix in ("", ".lock"):
+        shutil.copyfile(cfg["indexing"]["bm25_path"] + suffix, other["indexing"]["bm25_path"] + suffix)
+    _publish(cfg, second)
+    _build(other, ["copy"])
+    assert _texts(get_vector_reader(cfg, second)) == ["active"]
+
+
 def test_failed_bm25_write_keeps_both_legs_on_one_build(test_config, tmp_path):
     """Codex P1 on #1450, end to end: a rebuild that fails after its vectors
     are written (the BM25 write) must not leave a retriever, serving or fresh,
     fusing the new vectors with the old BM25 leg."""
-    import json
-    from pathlib import Path
-    from unittest.mock import patch
-
     from retrieval.hybrid_search import HybridRetriever
     from retrieval.indexer import build_index
 

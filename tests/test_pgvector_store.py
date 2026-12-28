@@ -14,11 +14,13 @@ score mapping reproduce ChromaDB's ranking, plus metadata round-trip.
 import json
 import math
 import os
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 
-from retrieval.vector_store import get_vector_reader, get_vector_writer
+from retrieval.vector_store import get_vector_reader, get_vector_writer, register_generation
 from utils.errors import IndexNotFoundError
 
 DSN = os.environ.get("CYCLAW_DB_URL")
@@ -80,6 +82,9 @@ def _build(cfg, text):
     writer = get_vector_writer(cfg)
     try:
         writer.reset()
+        if "bm25_path" in cfg["indexing"]:
+            with closing(sqlite3.connect(cfg["indexing"]["bm25_path"] + ".lock")) as lock, lock:
+                register_generation(lock, cfg, writer)
         writer.add(["chunk_0"], [text], [_vec((0, 1.0))], [{"source": "x.md", "chunk_id": 0, "stem_tags": "[]"}])
         writer.finalize()
     finally:
@@ -167,7 +172,7 @@ def test_pgvector_reader_missing_table_does_not_leak_the_connection(fresh_store)
     assert _cyclaw_connection_count() <= baseline
 
 
-def test_pgvector_reader_handles_legacy_rows_without_source_hash(fresh_store):
+def test_pgvector_reader_handles_legacy_rows_without_source_hash(fresh_store, tmp_path):
     import psycopg
     from pgvector.psycopg import register_vector
 
@@ -192,7 +197,11 @@ def test_pgvector_reader_handles_legacy_rows_without_source_hash(fresh_store):
             ("legacy.md", 0, "legacy doc", "[]", _vec((0, 1.0))),
         )
 
-    reader = get_vector_reader(_cfg())
+    cfg = _cfg(tmp_path / "bm25.json")
+    _publish(cfg, _build(cfg, "first"))
+    _publish(cfg, _build(cfg, "second"))
+    _build(cfg, "third")
+    reader = get_vector_reader(cfg)
     try:
         hits = reader.query(_vec((0, 1.0)), k=1)
     finally:
@@ -226,9 +235,12 @@ def test_pgvector_reset_accepts_and_ignores_fingerprint(fresh_store):
 
 
 def test_pgvector_rebuild_writes_a_fresh_generation(fresh_store, tmp_path):
-    """Each build writes its own table, so no stale rows accumulate, and the
-    next build drops every generation bm25.json does not name."""
+    """The next build reclaims its own retired tables in a shared schema."""
     cfg = _cfg(tmp_path / "bm25.json")
+    other = _cfg(tmp_path / "other.json")
+    foreign = _build(other, "other library")
+    _publish(other, foreign)
+    unowned = _build(_cfg(), "pre-upgrade generation")
     first = _build(cfg, "first")
     _publish(cfg, first)
     second = _build(cfg, "second")
@@ -242,6 +254,10 @@ def test_pgvector_rebuild_writes_a_fresh_generation(fresh_store, tmp_path):
     _build(cfg, "third")
     with pytest.raises(IndexNotFoundError):
         get_vector_reader(cfg, first)
+    with closing(get_vector_reader(other, foreign)) as reader:
+        assert _texts(reader) == ["other library"]
+    with closing(get_vector_reader(cfg, unowned)) as reader:
+        assert _texts(reader) == ["pre-upgrade generation"]
 
 
 def test_pgvector_live_reader_stays_on_its_generation(fresh_store, tmp_path):

@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import uuid
 from pathlib import Path
 from typing import Any
@@ -109,25 +110,48 @@ def _chroma_generation_prefix(name: str) -> str:
     return f"{name[:room - len(digest) - 1]}-{digest}"
 
 
-def _live_names(cfg: dict, legacy_name: str) -> set[str] | None:
-    """Vector generations a new build must not delete, or None if unknown.
-
-    The live generation is the one the on-disk bm25.json was built with: its
-    ``vector_collection`` key, or the legacy fixed name for a bm25.json from
-    before generations existed. No bm25.json means nothing is live. A file
-    that exists but cannot be parsed returns None, and the caller then deletes
-    nothing rather than guess which generation a running server still uses.
-    """
-    path = Path((cfg.get("indexing") or {}).get("bm25_path") or "")
-    if not path.is_file():
-        return set()
+def _published_generation(path: Path) -> str | None:
+    """A missing, unreadable or legacy pointer never authorizes deletion."""
     try:
         with open(path, encoding="utf-8") as f:  # DevSkim: ignore DS161085 - project-generated index
             data = json.load(f)
     except (OSError, ValueError):
         return None
     name = data.get("vector_collection") if isinstance(data, dict) else None
-    return {name if isinstance(name, str) and name else legacy_name}
+    return name if isinstance(name, str) and name else None
+
+
+def register_generation(
+    lock: sqlite3.Connection, cfg: dict, writer: _ChromaWriter | _PgVectorWriter,
+) -> None:
+    """Record this writer's new generation under the BM25 build lock.
+
+    Only the lock database knows which names this library created. Bind its
+    rows to the manifest path too, so copying an index to a new path cannot
+    transfer cleanup rights. A crash before commit may leave unowned vectors.
+    """
+    name = writer.generation
+    if not isinstance(name, str):
+        return
+    path = Path(cfg["indexing"]["bm25_path"])
+    # Include the actual store. Changing a directory, database or schema
+    # must never apply an old cleanup record to a different backend object.
+    scope = (str(path.absolute()), vector_backend(cfg), *writer.storage_scope())
+    owner = hashlib.sha256(json.dumps(scope).encode()).hexdigest()
+    lock.execute(
+        "CREATE TABLE IF NOT EXISTS vector_generations ("
+        "owner TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (owner, name))"
+    )
+    owned = {row[0] for row in lock.execute("SELECT name FROM vector_generations WHERE owner = ?", (owner,))}
+    lock.execute("INSERT INTO vector_generations (owner, name) VALUES (?, ?)", (owner, name))
+    if not owned:
+        return
+    live = _published_generation(path)
+    if live is None or live not in owned:
+        return
+    for retired in owned - {live}:
+        writer.discard(retired)
+        lock.execute("DELETE FROM vector_generations WHERE owner = ? AND name = ?", (owner, retired))
 
 
 def _pg_dsn(cfg: dict) -> str:
@@ -158,12 +182,10 @@ class _ChromaWriter:
     build. POST /index/build runs this inside the serving process, where the
     #1450 staging swap re-pointed a live reader at the new vectors while it
     still held the old BM25, fusing unrelated chunks that happened to share a
-    (source, chunk_id). Stale generations are deleted when the next build
-    starts, except the one bm25.json names.
+    (source, chunk_id). Only the indexer can identify retired generations.
     """
 
     def __init__(self, cfg: dict):
-        self._cfg = cfg
         self._chroma_path = cfg["indexing"]["chroma_path"]
         self._collection_name = cfg["indexing"]["collection_name"]
         self._prefix = _chroma_generation_prefix(self._collection_name)
@@ -187,7 +209,6 @@ class _ChromaWriter:
         self._client = chromadb.PersistentClient(
             path=self._chroma_path, settings=Settings(anonymized_telemetry=False)
         )
-        self._discard_stale(_live_names(self._cfg, self._collection_name))
         # Cosine space: embeddings are L2-normalized, so `1 - distance` is genuine
         # cosine similarity (matches hybrid_search's score). See indexer comment.
         # `fingerprint` (model/dim/device, from embeddings.embedding_fingerprint())
@@ -207,22 +228,19 @@ class _ChromaWriter:
         # A crash anywhere before that leaves the previous pair intact.
         pass
 
-    def _discard_stale(self, live: set[str] | None) -> None:
+    def storage_scope(self) -> tuple[str, ...]:
+        return str(Path(self._chroma_path).resolve()), self._collection_name
+
+    def discard(self, name: str) -> None:
+        """Delete one recorded generation in this collection family."""
         import chromadb
 
-        if live is None:
-            logger.warning("bm25.json unreadable; keeping every vector generation this build")
+        if not re.fullmatch(re.escape(self._prefix) + _GEN_TAG + f"[0-9a-f]{{{_GEN_TOKEN_LEN}}}", name):
             return
-        generation = re.compile(re.escape(self._prefix) + _GEN_TAG + f"[0-9a-f]{{{_GEN_TOKEN_LEN}}}")
-        legacy = {self._collection_name, f"{self._collection_name}_staging"}
-        for collection in self._client.list_collections():
-            name = getattr(collection, "name", collection)
-            if name in live or not (name in legacy or generation.fullmatch(name)):
-                continue
-            try:
-                self._client.delete_collection(name)
-            except chromadb.errors.NotFoundError:
-                pass  # already absent is exactly the state a delete-if-exists wants
+        try:
+            self._client.delete_collection(name)
+        except chromadb.errors.NotFoundError:
+            pass  # A previous cleanup may have finished before the lock committed.
 
     def close(self) -> None:
         pass
@@ -340,7 +358,6 @@ class _PgVectorWriter(_PgVectorBase):
 
     def __init__(self, cfg: dict):
         super().__init__(cfg)
-        self._cfg = cfg
         self.generation: str | None = None
 
     def reset(self, fingerprint: dict[str, str] | None = None) -> None:
@@ -350,7 +367,6 @@ class _PgVectorWriter(_PgVectorBase):
         # paired BM25 manifest instead. HybridRetriever only calls .fingerprint() when
         # the reader exposes it (getattr), and _PgVectorReader deliberately does not.
         conn = self._connection()
-        self._discard_stale(conn, _live_names(self._cfg, _PG_TABLE))
         # A fresh generation table, for the same reason as _ChromaWriter: the
         # served table is never truncated, renamed or dropped by this build.
         # The table name is code-generated and the dimension an int. Build the
@@ -401,17 +417,20 @@ class _PgVectorWriter(_PgVectorBase):
             f"ON {self.generation} USING hnsw (embedding vector_cosine_ops)"
         )
 
-    def _discard_stale(self, conn: Any, live: set[str] | None) -> None:
-        if live is None:
-            logger.warning("bm25.json unreadable; keeping every vector generation this build")
+    def storage_scope(self) -> tuple[str, ...]:
+        conn = self._connection()
+        database, schema = conn.execute("SELECT current_database(), current_schema()").fetchone()
+        return conn.info.host, str(conn.info.port), database, schema
+
+    def discard(self, name: str) -> None:
+        """Delete one recorded generation, never falling through the schema search path."""
+        from psycopg import sql
+
+        if not re.fullmatch(r"kb_chunks_g[0-9a-f]{12}", name):
             return
-        # DROP waits out in-flight queries on a table (ACCESS EXCLUSIVE lock).
-        tables = conn.execute(
-            "SELECT tablename FROM pg_tables WHERE schemaname = current_schema()"
-        ).fetchall()
-        for (name,) in tables:
-            if name not in live and _PG_NAME_RE.fullmatch(name):
-                conn.execute(f"DROP TABLE IF EXISTS {name}")
+        conn = self._connection()
+        schema = conn.execute("SELECT current_schema()").fetchone()[0]
+        conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(schema, name)))
 
 
 class _PgVectorReader(_PgVectorBase):

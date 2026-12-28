@@ -36,7 +36,7 @@ from utils.sanitizer import sanitize_chunk  # noqa: E402
 
 from .embeddings import embedding_fingerprint, get_embeddings_batch, get_token_counter  # noqa: E402
 from .stemmer import tokenize_and_stem  # noqa: E402
-from .vector_store import get_vector_writer, vector_backend  # noqa: E402
+from .vector_store import get_vector_writer, register_generation, vector_backend  # noqa: E402
 
 logger = logging.getLogger(__name__)
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -262,10 +262,15 @@ def build_index(config_path: str = "config.yaml") -> None:
             if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_BUSY:
                 raise RuntimeError("Another index build is in progress") from exc
             raise
-        _build_locked(cfg, config_path_str)
+        try:
+            _build_locked(cfg, config_path_str, lock)
+        finally:
+            # Retain ownership even when embedding or publishing fails. The
+            # next build can then reclaim the unpublished generation safely.
+            lock.commit()
 
 
-def _build_locked(cfg: dict, config_path_str: str) -> None:
+def _build_locked(cfg: dict, config_path_str: str, lock: sqlite3.Connection) -> None:
     """Build and publish one generation while holding the index lock."""
     corpus_path = cfg["corpus"]["path"]
     extensions = cfg["corpus"]["extensions"]
@@ -352,9 +357,10 @@ def _build_locked(cfg: dict, config_path_str: str) -> None:
     backend = vector_backend(cfg)
     writer = get_vector_writer(cfg)
     fingerprint = embedding_fingerprint(cfg.get("models", {}).get("embeddings", {}))
-    writer.reset(fingerprint)
-    logger.info("Building semantic (vector) index [%s]...", backend)
     try:
+        writer.reset(fingerprint)
+        register_generation(lock, cfg, writer)
+        logger.info("Building semantic (vector) index [%s]...", backend)
         for batch_start in range(0, len(all_chunks), batch_size):
             batch_end = min(batch_start + batch_size, len(all_chunks))
             batch_chunks = all_chunks[batch_start:batch_end]

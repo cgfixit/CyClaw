@@ -53,9 +53,17 @@ keyword signal.
   writes a new Chroma collection or pgvector table and records its name as
   `vector_collection` in the atomically replaced BM25 file. Each retriever
   therefore pairs keyword data with its own vector generation. A gateway
-  rebuild keeps the old retriever serving until the new one is ready;
-  the gateway, CLI and sync indexer share one build lock beside the BM25 file.
+  rebuild keeps the old retriever serving until the new one is ready.
+  The gateway, CLI and sync indexer share one build lock beside the BM25 file.
   An overlapping writer receives a busy error. Standalone indexing requires a server restart to load the new index.
+- Give each library its own BM25 path. Its persistent SQLite `.lock` file
+  records the exact vector generations it creates, scoped to that path and
+  store. A build reclaims retired names only when the published generation
+  belongs to the same set. Fixed names, staging objects and generations
+  created before this tracking began stay intact. A lost lock file, moved
+  index, unreadable manifest or abrupt interruption can leave extra vectors
+  for manual cleanup. Upgrade all writers before sharing storage. Older
+  indexers still delete by name pattern.
 - All values live in `config.yaml`, with one deliberate exception: the
   query-embedding LRU cache size is fixed at import time by `functools.lru_cache`
   (default `2048` in `embeddings.py`), so it is overridable only via the
