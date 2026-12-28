@@ -14,6 +14,7 @@ from __future__ import annotations
 import ast
 import sys
 import types
+import uuid
 from pathlib import Path
 
 import pytest
@@ -130,10 +131,6 @@ def test_vector_store_disables_before_chroma_client(monkeypatch, tmp_path):
     class _FakeNotFoundError(Exception):
         pass
 
-    class _FakeCollection:
-        def add(self, **kwargs):
-            pass
-
     class _FakeClient:
         def __init__(self, path=None, settings=None):
             order.append("client")
@@ -146,7 +143,7 @@ def test_vector_store_disables_before_chroma_client(monkeypatch, tmp_path):
 
         def create_collection(self, name, metadata=None):
             order.append("collection")
-            return _FakeCollection()
+            return types.SimpleNamespace(id=uuid.uuid4())
 
     fake_chromadb.PersistentClient = _FakeClient
     fake_chromadb.errors = types.SimpleNamespace(NotFoundError=_FakeNotFoundError)
