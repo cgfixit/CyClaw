@@ -134,7 +134,8 @@ The `postgres-backend` CI job (ubuntu, `pgvector/pgvector:pg16` service) runs th
 live tests for the soul DB, rate limiter, pgvector store, and authn:
 
 ```bash
-# locally, against your own Postgres+pgvector:
+# Use a disposable test database. The vector tests create a private schema
+# per test and require CREATE on the database and the vector extension in public.
 export CYCLAW_DB_URL="postgresql://cyclaw:***@localhost:5432/cyclaw"
 export CYCLAW_DB_SSLMODE=disable   # local trusted server only
 pytest tests/test_personality_postgres.py \

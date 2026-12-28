@@ -59,7 +59,9 @@ keyword signal.
 - Give each library its own BM25 path. Its persistent SQLite `.lock` file
   records the exact vector generations it creates, scoped to that path and
   store. A build reclaims retired names only when the published generation
-  belongs to the same set. Fixed names, staging objects and generations
+  belongs to the same set. The writer commits ownership before replacing the
+  manifest and holds the exclusive lock across both steps. On a caught failure
+  it tries to remove only its own unpublished build. Fixed names, staging objects and generations
   created before this tracking began stay intact. A lost lock file, moved
   index, unreadable manifest or abrupt interruption can leave extra vectors
   for manual cleanup. Upgrade all writers before sharing storage. Older

@@ -373,18 +373,19 @@ class _PgVectorWriter(_PgVectorBase):
         # HNSW index AFTER the bulk load (finalize) — far faster than
         # maintaining it row-by-row during insert.
         table = f"{_PG_TABLE}_g{_generation_token()}"
-        conn.execute(
-            f"CREATE TABLE {table} ("
-            "  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,"
-            "  source TEXT NOT NULL,"
-            "  chunk_id INT NOT NULL,"
-            "  source_sha256 TEXT NOT NULL DEFAULT '',"
-            "  content TEXT NOT NULL,"
-            "  stem_tags TEXT NOT NULL DEFAULT '[]',"
-            f"  embedding vector({self._dim}) NOT NULL"
-            ")"
-        )
-        conn.execute(f"CREATE INDEX {table}_src ON {table} (source, chunk_id)")
+        with conn.transaction():
+            conn.execute(
+                f"CREATE TABLE {table} ("
+                "  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,"
+                "  source TEXT NOT NULL,"
+                "  chunk_id INT NOT NULL,"
+                "  source_sha256 TEXT NOT NULL DEFAULT '',"
+                "  content TEXT NOT NULL,"
+                "  stem_tags TEXT NOT NULL DEFAULT '[]',"
+                f"  embedding vector({self._dim}) NOT NULL"
+                ")"
+            )
+            conn.execute(f"CREATE INDEX {table}_src ON {table} (source, chunk_id)")
         self.generation = table
 
     def add(self, ids: list[str], documents: list[str], embeddings: Any, metadatas: list[dict]) -> None:

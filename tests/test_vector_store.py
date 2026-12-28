@@ -255,10 +255,15 @@ def test_builds_sharing_a_chroma_namespace_only_retire_their_own_vectors(test_co
         before = manifest.read_bytes()
         with closing(HybridRetriever(original)) as serving:
             other = tmp_path / "other.json"
+            cfg["indexing"]["batch_size"] = 1
             path = library("beta", other)
-            embed.side_effect = RuntimeError("embedding failed")
-            with pytest.raises(RuntimeError, match="embedding failed"):
-                build_index(path)
+            (tmp_path / "beta" / "b.md").write_text("another document", encoding="utf-8")
+            original_names = _collections(cfg)
+            for _ in range(2):
+                embed.side_effect = [[[1.0, 0.0]], RuntimeError("embedding failed")]
+                with pytest.raises(RuntimeError, match="embedding failed"):
+                    build_index(path)
+                assert _collections(cfg) == original_names
             assert not other.exists()
             assert [h.text for h in serving.semantic_search("alpha")] == ["alpha"]
             with closing(HybridRetriever(original)) as fresh:
@@ -270,8 +275,43 @@ def test_builds_sharing_a_chroma_namespace_only_retire_their_own_vectors(test_co
             assert [h.text for h in serving.semantic_search("alpha")] == ["alpha"]
             with closing(HybridRetriever(original)) as fresh, closing(HybridRetriever(path)) as second:
                 assert [h.text for h in fresh.semantic_search("alpha")] == ["alpha"]
-                assert [h.text for h in second.semantic_search("beta")] == ["beta"]
+                assert {h.text for h in second.semantic_search("beta")} == {"beta", "another document"}
             assert len(_collections(cfg)) == 3  # A, B and the generation B just replaced
+
+
+def test_busy_ownership_database_cannot_publish_or_unlock_early(test_config, tmp_path):
+    import os
+
+    from retrieval.indexer import build_index
+
+    cfg, path = test_config
+    manifest = Path(cfg["indexing"]["bm25_path"])
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    doc = corpus / "one.md"
+    doc.write_text("first", encoding="utf-8")
+    cfg["corpus"]["path"] = str(corpus)
+    Path(path).write_text(json.dumps(cfg), encoding="utf-8")
+    replace = os.replace
+
+    def race_at_publication(src, dst):
+        with pytest.raises(RuntimeError, match="Another index build"):
+            build_index(path)
+        replace(src, dst)
+
+    with patch("retrieval.indexer.get_embeddings_batch", return_value=[[1.0, 0.0]]):
+        build_index(path)
+        before = manifest.read_bytes()
+        doc.write_text("second", encoding="utf-8")
+        with closing(sqlite3.connect(str(manifest) + ".lock")) as reader:
+            reader.execute("BEGIN")
+            reader.execute("SELECT * FROM sqlite_master").fetchall()
+            with pytest.raises(RuntimeError, match="Another index build"):
+                build_index(path)
+            assert manifest.read_bytes() == before
+        with patch("retrieval.indexer.os.replace", side_effect=race_at_publication):
+            build_index(path)
+        assert json.loads(manifest.read_bytes())["chunks"] == ["second"]
 
 
 def test_copying_a_manifest_and_its_lock_cannot_transfer_cleanup_rights(tmp_path):
