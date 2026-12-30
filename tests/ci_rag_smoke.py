@@ -15,8 +15,9 @@ dict), this exercises the *actual* retrieval stack end to end:
      config.yaml -- so the smoke checks the rule the /query path applies,
      including the cross-encoder veto (models.reranker) when it is on, not a
      copy that could drift from it. Answerable probes must be vault hits
-     that put the expected document in front of the local model; off-topic
-     probes must be misses.
+     that put the expected document in front of the local model. The
+     overview must state the configured default mode in that window.
+     Off-topic probes must be misses.
 
 ``--with-docs`` instead indexes data/corpus plus docs/ (~10x the chunks) in a
 temporary directory and prints the same probe matrix as a report. It asserts
@@ -29,9 +30,8 @@ benchmark. The known-gap probes are printed with their scores on every run
 but not asserted: they are the measured baseline for the remaining RAG
 scoring work.
 
-No LLM is involved: CI has no LM Studio, so this stops at retrieval (the part
-ChromaDB + BM25 + RRF actually own). Generation is covered separately by the
-gate/graph unit tests with a mocked LLM.
+The deployment check also runs the local prompt builder with a stub client.
+No model server is needed. Generation is covered separately by gate/graph tests.
 
 Exit non-zero on any failure so the CI step goes red on a real retrieval regression.
 """
@@ -45,6 +45,7 @@ import tempfile
 import time
 from collections.abc import Sequence
 from pathlib import Path
+from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -55,7 +56,7 @@ import yaml  # noqa: E402
 from retrieval.indexer import build_index  # noqa: E402
 from retrieval.hybrid_search import HybridRetriever  # noqa: E402
 from retrieval.rerank import reranker_settings  # noqa: E402
-from graph import LOCAL_CONTEXT_CHUNKS, retrieve_node, route_by_score_node  # noqa: E402
+from graph import LOCAL_CONTEXT_CHUNKS, local_llm_node, retrieve_node, route_by_score_node  # noqa: E402
 from utils.errors import RAGError  # noqa: E402
 from tests import judge_eval  # noqa: E402
 from utils.sanitizer import sanitize_chunk  # noqa: E402
@@ -380,6 +381,19 @@ def probe(retriever: HybridRetriever, cfg: dict, label: str, query: str) -> tupl
     return docs, hit, vetoed
 
 
+def deployment_matches(docs: list[dict], cfg: dict, query: str, expected_mode: str) -> bool:
+    """Require the overview's answer to survive the local prompt budget."""
+    personality = Mock()
+    personality.get_system_prompt_additive.return_value = "x" * cfg["personality"]["soul_max_chars"]
+    client = Mock()
+    client.generate.return_value = "smoke"
+    result = local_llm_node({"query": query, "retrieved_docs": docs}, client, cfg, personality=personality)
+    return any(
+        Path(doc["source"]).name == "cyclaw_overview.md" and expected_mode in " ".join(doc["text"].lower().split())
+        for doc in result["answer_sources"]
+    )
+
+
 def report_set(retriever: HybridRetriever, cfg: dict, name: str, cases: Sequence[tuple[str, str | None]]) -> str:
     """Probe each (query, expected source or None); return a one-line summary. Asserts nothing."""
     hits = in_context = vetoes = 0
@@ -516,6 +530,16 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("  PASS: vault hit, correct top source")
 
+    # Ranking the right file is insufficient if the file gives the wrong answer (#1899).
+    query = "What mode does CyClaw run in by default?"
+    docs, hit, _ = probe(retriever, cfg, "deployment", query)
+    expected_mode = f"defaults to {cfg['app']['mode']} mode"
+    if not hit or not deployment_matches(docs, cfg, query, expected_mode):
+        print(f"  FAIL: expected the retrieved overview to say {expected_mode!r} in the local context")
+        failures += 1
+    else:
+        print("  PASS: the retrieved overview agrees with app.mode")
+
     for i, (query, expected_source_substr) in enumerate(PARAPHRASE_QUERIES, start=1):
         docs, hit, _ = probe(retriever, cfg, f"paraphrase {i}/{len(PARAPHRASE_QUERIES)}", query)
         if not hit:
@@ -553,13 +577,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Reported, not asserted: {line}")
     print(reranker_provenance(retriever))
 
-    total = len(QUERIES) + len(PARAPHRASE_QUERIES) + len(OFF_TOPIC_QUERIES)
+    answerable = len(QUERIES) + len(PARAPHRASE_QUERIES) + 1  # includes the deployment check
+    total = answerable + len(OFF_TOPIC_QUERIES)
     if failures:
         print(f"\nFAIL: {failures}/{total} asserted RAG smoke probes failed")
         return 1
 
     print(
-        f"\nAll {len(QUERIES) + len(PARAPHRASE_QUERIES)} answerable probes were vault hits in context "
+        f"\nAll {answerable} answerable probes were vault hits in context "
         f"and all {len(OFF_TOPIC_QUERIES)} off-topic probes missed"
     )
     return _run_groundedness_retrieval_gate()
