@@ -1138,7 +1138,7 @@ results are hints, not a complete or live reachability map.
 | Symptom | Fix |
 |---|---|
 | `POST /query` returns `503 INDEX_NOT_FOUND` | Run `python -m retrieval.indexer` — index not built yet (see "Is the index really mandatory?" above) |
-| `Collection not found in ChromaDB` | Delete the `index/` folder and re-run the indexer |
+| `Collection not found in ChromaDB` | Check this library’s BM25 path, Chroma directory and collection. Rebuild the library and restart standalone readers. Preserve the adjacent `.lock` database, hidden `.cyclaw-*.pin` files and any shared stores. Upgrade readers and writers together. See [Clear a library](retrieval/README.md#clear-a-library). |
 | LLM timeout on query | Long-context inference is slow on CPU — raise `models.local_llm.timeout_sec` in `config.yaml` (stay under `api.graph_timeout_sec`), or switch to a smaller Ollama model |
 | `401` on any `/soul/*` or `/ops/*` endpoint | `CYCLAW_API_KEY` isn't set — see "CYCLAW_API_KEY" above |
 | `400` on every request, working server otherwise | Your `Host` header isn't in `config.yaml`'s `allowed_hosts` allow-list — add the hostname/IP you're reaching CyClaw by |

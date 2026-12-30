@@ -36,7 +36,7 @@ from utils.sanitizer import sanitize_chunk  # noqa: E402
 
 from .embeddings import embedding_fingerprint, get_embeddings_batch, get_token_counter  # noqa: E402
 from .stemmer import tokenize_and_stem  # noqa: E402
-from .vector_store import get_vector_writer, vector_backend  # noqa: E402
+from .vector_store import discard_unpublished, get_vector_writer, register_generation, vector_backend  # noqa: E402
 
 logger = logging.getLogger(__name__)
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -257,15 +257,37 @@ def build_index(config_path: str = "config.yaml") -> None:
     # Keep the lock database in place so every process locks the same file.
     with closing(sqlite3.connect(str(target) + ".lock", timeout=0)) as lock:
         try:
-            lock.execute("BEGIN IMMEDIATE")
+            # Keep the file locked across the ownership commit and manifest swap.
+            lock.execute("PRAGMA locking_mode = EXCLUSIVE")
+            lock.execute("BEGIN EXCLUSIVE")
         except sqlite3.OperationalError as exc:
             if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_BUSY:
                 raise RuntimeError("Another index build is in progress") from exc
             raise
-        _build_locked(cfg, config_path_str)
+        _recover_staging_file(target, lock)
+        _build_locked(cfg, config_path_str, lock)
 
 
-def _build_locked(cfg: dict, config_path_str: str) -> None:
+def _recover_staging_file(target: Path, lock: sqlite3.Connection) -> None:
+    """Recover the exact temporary file left by a killed publisher, never glob the directory."""
+    lock.execute("CREATE TABLE IF NOT EXISTS manifest_stage (name TEXT, device TEXT, inode TEXT)")
+    row = lock.execute("SELECT name, device, inode FROM manifest_stage").fetchone()
+    if row is None:
+        return
+    name, device, inode = row
+    if Path(name).name == name and name.startswith(f".{target.name}.") and name.endswith(".tmp"):
+        stage = target.with_name(name)
+        try:
+            info = stage.lstat()
+            if (stat.S_ISREG(info.st_mode) and info.st_ino and
+                    (str(info.st_dev), str(info.st_ino)) == (device, inode)):
+                stage.unlink()
+        except FileNotFoundError:
+            pass  # The usual case: the atomic rename already consumed the file.
+    lock.execute("DELETE FROM manifest_stage")
+
+
+def _build_locked(cfg: dict, config_path_str: str, lock: sqlite3.Connection) -> None:
     """Build and publish one generation while holding the index lock."""
     corpus_path = cfg["corpus"]["path"]
     extensions = cfg["corpus"]["extensions"]
@@ -350,52 +372,57 @@ def _build_locked(cfg: dict, config_path_str: str) -> None:
     # across backends, so RRF order and the min_score gate are unaffected (PR #99
     # #1/#6); only where the vectors live changes.
     backend = vector_backend(cfg)
-    writer = get_vector_writer(cfg)
     fingerprint = embedding_fingerprint(cfg.get("models", {}).get("embeddings", {}))
-    writer.reset(fingerprint)
-    logger.info("Building semantic (vector) index [%s]...", backend)
-    try:
-        for batch_start in range(0, len(all_chunks), batch_size):
-            batch_end = min(batch_start + batch_size, len(all_chunks))
-            batch_chunks = all_chunks[batch_start:batch_end]
-            batch_meta = all_metadata[batch_start:batch_end]
-            batch_embeddings = get_embeddings_batch(batch_chunks, config_path_str)
-            batch_ids = [f"chunk_{batch_start + i}" for i in range(len(batch_chunks))]
-            writer.add(batch_ids, batch_chunks, batch_embeddings, batch_meta)
-            logger.info("Indexed %d/%d chunks", batch_end, len(all_chunks))
-        writer.finalize()
-    finally:
-        writer.close()
-    # The generation this build wrote. bm25.json records it below, and that
-    # atomic replace is what makes the new vectors live: a HybridRetriever
-    # opens exactly the generation its bm25.json names, so a crash or a failed
-    # BM25 write leaves the previous vectors paired with the previous BM25.
-    generation = getattr(writer, "generation", None)
+    with closing(get_vector_writer(cfg)) as writer:
+        writer.reset(fingerprint)
+        generation = writer.generation
+        try:
+            register_generation(lock, cfg, writer)
+            logger.info("Building semantic (vector) index [%s]...", backend)
+            for batch_start in range(0, len(all_chunks), batch_size):
+                batch_end = min(batch_start + batch_size, len(all_chunks))
+                batch_chunks = all_chunks[batch_start:batch_end]
+                batch_meta = all_metadata[batch_start:batch_end]
+                batch_embeddings = get_embeddings_batch(batch_chunks, config_path_str)
+                batch_ids = [f"chunk_{batch_start + i}" for i in range(len(batch_chunks))]
+                writer.add(batch_ids, batch_chunks, batch_embeddings, batch_meta)
+                logger.info("Indexed %d/%d chunks", batch_end, len(all_chunks))
+            writer.finalize()
+            payload: dict[str, object] = {
+                "tokenized_corpus": tokenized_corpus,
+                "chunks": all_chunks,
+                "metadata": all_metadata,
+            }
+            if backend == "pgvector":
+                payload["embedding_fingerprint"] = fingerprint
+            if isinstance(generation, str):
+                payload["vector_collection"] = generation
+            _publish_manifest(Path(bm25_path), payload, lock)
+        except Exception:
+            # Only reset's successful return proves we created this generation.
+            if isinstance(generation, str):
+                try:
+                    discard_unpublished(lock, Path(bm25_path), writer)
+                except Exception:
+                    logger.warning("Could not remove unpublished vector generation %s", generation, exc_info=True)
+            raise
 
-    logger.info("Building BM25 (keyword) index...")
-    # tokenized_corpus was built alongside all_chunks above (single tokenization pass).
-    bm25_target = Path(bm25_path)
-    # Write to a sibling temp file and rename over the target rather than
-    # truncating it in place: build_index runs on a background thread inside
-    # the live server (POST /index/build), so any failure mid-write (disk
-    # full, a SIGTERM/OOM kill) must leave the previous, still-loadable
-    # bm25.json intact rather than a half-written file that fails to parse
-    # on the next boot. os.replace is atomic on POSIX and on Windows for a
-    # same-directory rename, mirroring utils/personality.py's soul write.
-    bm25_payload: dict[str, object] = {
-        "tokenized_corpus": tokenized_corpus,
-        "chunks": all_chunks,
-        "metadata": all_metadata,
-    }
-    if backend == "pgvector":
-        bm25_payload["embedding_fingerprint"] = fingerprint
-    if isinstance(generation, str):
-        bm25_payload["vector_collection"] = generation
+    logger.info("Done. Semantic backend: %s, BM25: %s", backend, bm25_path)
+
+
+def _publish_manifest(bm25_target: Path, bm25_payload: dict[str, object], lock: sqlite3.Connection) -> None:
+    """Commit ownership before the atomic rename makes the new pair visible."""
     bm25_tmp = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=bm25_target.parent,
                                          prefix=f".{bm25_target.name}.", suffix=".tmp", delete=False) as f:
             bm25_tmp = Path(f.name)
+            # Record the sibling before writing any corpus bytes. Do not make
+            # success depend on another SQLite write after os.replace.
+            info = bm25_tmp.lstat()
+            lock.execute("INSERT INTO manifest_stage VALUES (?, ?, ?)",
+                         (bm25_tmp.name, str(info.st_dev), str(info.st_ino)))
+            lock.commit()
             json.dump(bm25_payload, f)
             # Push the bytes to disk before the rename (as utils/personality.py
             # does for soul.md): without it a power loss can commit the rename
@@ -404,11 +431,10 @@ def _build_locked(cfg: dict, config_path_str: str) -> None:
             f.flush()
             os.fsync(f.fileno())
         os.replace(bm25_tmp, bm25_target)
-    finally:
+    except BaseException:
         if bm25_tmp is not None:
             bm25_tmp.unlink(missing_ok=True)
-
-    logger.info("Done. Semantic backend: %s, BM25: %s", backend, bm25_path)
+        raise
 
 
 def main(argv: list[str] | None = None) -> None:

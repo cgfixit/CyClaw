@@ -14,11 +14,14 @@ score mapping reproduce ChromaDB's ranking, plus metadata round-trip.
 import json
 import math
 import os
+import sqlite3
+import uuid
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 
-from retrieval.vector_store import get_vector_reader, get_vector_writer
+from retrieval.vector_store import get_vector_reader, get_vector_writer, register_generation
 from utils.errors import IndexNotFoundError
 
 DSN = os.environ.get("CYCLAW_DB_URL")
@@ -53,26 +56,26 @@ def _cfg(bm25_path=None):
     return cfg
 
 
-def _drop_kb_tables():
-    """Drop the legacy, #1450 staging and per-build generation tables."""
+@pytest.fixture
+def fresh_store(monkeypatch):
+    """Use a private schema even if the configured database already contains libraries."""
     import psycopg
+    from psycopg import sql
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
     from utils.personality_db import _harden_pg_conninfo
 
+    schema = "cyclaw_test_" + uuid.uuid4().hex
     with psycopg.connect(_harden_pg_conninfo(DSN), autocommit=True) as conn:
-        for (name,) in conn.execute(
-            "SELECT tablename FROM pg_tables WHERE schemaname = current_schema() AND tablename LIKE 'kb\\_chunks%%'"
-        ).fetchall():
-            conn.execute(f"DROP TABLE IF EXISTS {name}")
-
-
-@pytest.fixture
-def fresh_store(monkeypatch):
-    """Drop every kb_chunks table before/after so each test starts clean."""
-    monkeypatch.setenv("CYCLAW_VECTOR_DB_URL", DSN)
-    _drop_kb_tables()
-    yield
-    _drop_kb_tables()
+        conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+        conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+        try:
+            options = conninfo_to_dict(DSN).get("options", "")
+            scoped = make_conninfo(DSN, options=f"{options} -c search_path={schema},public")
+            monkeypatch.setenv("CYCLAW_VECTOR_DB_URL", scoped)
+            yield scoped
+        finally:
+            conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
 
 
 def _build(cfg, text):
@@ -80,6 +83,9 @@ def _build(cfg, text):
     writer = get_vector_writer(cfg)
     try:
         writer.reset()
+        if "bm25_path" in cfg["indexing"]:
+            with closing(sqlite3.connect(cfg["indexing"]["bm25_path"] + ".lock")) as lock, lock:
+                register_generation(lock, cfg, writer)
         writer.add(["chunk_0"], [text], [_vec((0, 1.0))], [{"source": "x.md", "chunk_id": 0, "stem_tags": "[]"}])
         writer.finalize()
     finally:
@@ -138,9 +144,8 @@ def test_pgvector_index_and_rank(fresh_store):
 def test_pgvector_reader_missing_table_raises(fresh_store):
     from utils.errors import IndexNotFoundError
 
-    # No index built (fresh_store dropped the table) → reader must refuse clearly.
     with pytest.raises(IndexNotFoundError):
-        get_vector_reader(_cfg())
+        get_vector_reader(_cfg(), "kb_chunks_g" + uuid.uuid4().hex[:12])
 
 
 def test_pgvector_reader_missing_table_does_not_leak_the_connection(fresh_store):
@@ -163,18 +168,17 @@ def test_pgvector_reader_missing_table_does_not_leak_the_connection(fresh_store)
     baseline = _cyclaw_connection_count()
     for _ in range(5):
         with pytest.raises(IndexNotFoundError):
-            get_vector_reader(_cfg())
+            get_vector_reader(_cfg(), "kb_chunks_g" + uuid.uuid4().hex[:12])
     assert _cyclaw_connection_count() <= baseline
 
 
-def test_pgvector_reader_handles_legacy_rows_without_source_hash(fresh_store):
+def test_pgvector_reader_handles_legacy_rows_without_source_hash(fresh_store, tmp_path):
     import psycopg
     from pgvector.psycopg import register_vector
 
     from utils.personality_db import _harden_pg_conninfo
 
-    with psycopg.connect(_harden_pg_conninfo(DSN), autocommit=True) as conn:
-        conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+    with psycopg.connect(_harden_pg_conninfo(fresh_store), autocommit=True) as conn:
         register_vector(conn)
         conn.execute(
             "CREATE TABLE kb_chunks ("
@@ -192,7 +196,11 @@ def test_pgvector_reader_handles_legacy_rows_without_source_hash(fresh_store):
             ("legacy.md", 0, "legacy doc", "[]", _vec((0, 1.0))),
         )
 
-    reader = get_vector_reader(_cfg())
+    cfg = _cfg(tmp_path / "bm25.json")
+    _publish(cfg, _build(cfg, "first"))
+    _publish(cfg, _build(cfg, "second"))
+    _build(cfg, "third")
+    reader = get_vector_reader(cfg)
     try:
         hits = reader.query(_vec((0, 1.0)), k=1)
     finally:
@@ -225,10 +233,27 @@ def test_pgvector_reset_accepts_and_ignores_fingerprint(fresh_store):
     assert not hasattr(reader, "fingerprint")
 
 
+def test_pgvector_failed_reset_leaves_no_partial_table(fresh_store, monkeypatch):
+    import psycopg
+
+    from utils.personality_db import _harden_pg_conninfo
+
+    monkeypatch.setattr("retrieval.vector_store._generation_token", lambda: "123456789abc")
+    with psycopg.connect(_harden_pg_conninfo(fresh_store), autocommit=True) as conn:
+        conn.execute("CREATE TABLE kb_chunks_g123456789abc_src (id int)")
+        with closing(get_vector_writer(_cfg())) as writer, pytest.raises(psycopg.errors.DuplicateTable):
+            writer.reset()
+        assert conn.execute("SELECT to_regclass('kb_chunks_g123456789abc')").fetchone()[0] is None
+        assert conn.execute("SELECT to_regclass('kb_chunks_g123456789abc_src')").fetchone()[0] is not None
+
+
 def test_pgvector_rebuild_writes_a_fresh_generation(fresh_store, tmp_path):
-    """Each build writes its own table, so no stale rows accumulate, and the
-    next build drops every generation bm25.json does not name."""
+    """The next build reclaims its own retired tables in a shared schema."""
     cfg = _cfg(tmp_path / "bm25.json")
+    other = _cfg(tmp_path / "other.json")
+    foreign = _build(other, "other library")
+    _publish(other, foreign)
+    unowned = _build(_cfg(), "pre-upgrade generation")
     first = _build(cfg, "first")
     _publish(cfg, first)
     second = _build(cfg, "second")
@@ -242,6 +267,10 @@ def test_pgvector_rebuild_writes_a_fresh_generation(fresh_store, tmp_path):
     _build(cfg, "third")
     with pytest.raises(IndexNotFoundError):
         get_vector_reader(cfg, first)
+    with closing(get_vector_reader(other, foreign)) as reader:
+        assert _texts(reader) == ["other library"]
+    with closing(get_vector_reader(cfg, unowned)) as reader:
+        assert _texts(reader) == ["pre-upgrade generation"]
 
 
 def test_pgvector_live_reader_stays_on_its_generation(fresh_store, tmp_path):
@@ -266,8 +295,30 @@ def test_pgvector_live_reader_stays_on_its_generation(fresh_store, tmp_path):
         # builds never reuse one (the #1450 rename left the live table with
         # the staging table's primary-key name).
         _build(cfg, "third")
+        assert _texts(live) == ["old"]
     finally:
         live.close()
+    _build(cfg, "fourth")
+    with pytest.raises(IndexNotFoundError):
+        get_vector_reader(cfg, old)
+
+
+def test_pgvector_recreated_table_is_not_the_one_we_owned(fresh_store, tmp_path):
+    import psycopg
+    from psycopg import sql
+
+    from utils.personality_db import _harden_pg_conninfo
+
+    cfg = _cfg(tmp_path / "bm25.json")
+    first = _build(cfg, "old")
+    _publish(cfg, first)
+    _publish(cfg, _build(cfg, "new"))
+    name = sql.Identifier(first)
+    with psycopg.connect(_harden_pg_conninfo(fresh_store), autocommit=True) as conn:
+        conn.execute(sql.SQL("DROP TABLE {}").format(name))
+        conn.execute(sql.SQL("CREATE TABLE {} (sentinel int)").format(name))
+        _build(cfg, "third")
+        assert conn.execute("SELECT to_regclass(%s)", (first,)).fetchone()[0] is not None
 
 
 def test_pgvector_reader_rejects_a_table_name_it_did_not_write(fresh_store):
