@@ -9,7 +9,10 @@ test proving a repeat query is a cache hit. The heavy SentenceTransformer load
 """
 
 import os
+import subprocess
 import sys
+import textwrap
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -349,6 +352,35 @@ class TestOfflineEligibility:
         embeddings._load_model("all-MiniLM-L6-v2", str(tmp_path / "hub"), False, "")
         assert ctor.call_args.kwargs["local_files_only"] is False
         assert "HF_HUB_OFFLINE" not in os.environ
+
+    def test_local_embedder_does_not_block_a_missing_reranker_download(self, tmp_path, minilm_snapshot):
+        # The shipped name now takes the offline branch, which exports
+        # HF_HUB_OFFLINE before the reranker loads (#1898). The Hub latches that
+        # flag at import, so only a fresh interpreter shows whether a machine
+        # with a warm embedder can still fetch the cross-encoder.
+        code = textwrap.dedent("""
+            import os, sys
+            from types import SimpleNamespace
+            from unittest.mock import Mock
+            fake = SimpleNamespace(SentenceTransformer=Mock(), CrossEncoder=Mock())
+            sys.modules["sentence_transformers"] = fake
+            from retrieval import embeddings, rerank
+            embeddings._load_model("all-MiniLM-L6-v2", sys.argv[1], False, "")
+            rerank._load_cross_encoder("cross-encoder/ms-marco-MiniLM-L6-v2", None, sys.argv[1], False, "")
+            from huggingface_hub import constants
+            assert fake.SentenceTransformer.call_args.kwargs["local_files_only"] is True
+            assert os.environ["HF_HUB_OFFLINE"] == "1"
+            assert fake.CrossEncoder.call_args.kwargs["local_files_only"] is False
+            assert constants.HF_HUB_OFFLINE is False
+        """)
+        offline = {"HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "DISABLE_SAFETENSORS_CONVERSION"}
+        result = subprocess.run(
+            [sys.executable, "-c", code, str(tmp_path / "hub")],
+            cwd=Path(__file__).resolve().parents[1],
+            env={k: v for k, v in os.environ.items() if k not in offline},
+            capture_output=True, text=True, timeout=120, check=False,
+        )
+        assert result.returncode == 0, result.stderr
 
     def test_not_cached_when_probe_returns_the_negative_cache_sentinel(self, monkeypatch):
         # huggingface_hub's own "we already asked and it doesn't exist" marker --
