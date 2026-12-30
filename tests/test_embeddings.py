@@ -9,7 +9,12 @@ test proving a repeat query is a cache hit. The heavy SentenceTransformer load
 """
 
 import os
+import subprocess
 import sys
+import textwrap
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import yaml
@@ -270,6 +275,7 @@ class TestOfflineEligibility:
         # so assertions on "was it set" are never polluted by outside state.
         monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
         monkeypatch.delenv("TRANSFORMERS_OFFLINE", raising=False)
+        monkeypatch.delenv("DISABLE_SAFETENSORS_CONVERSION", raising=False)
 
     def test_not_cached_when_probe_returns_none(self, monkeypatch):
         monkeypatch.setattr(
@@ -282,6 +288,99 @@ class TestOfflineEligibility:
             "huggingface_hub.try_to_load_from_cache", lambda **kw: "/cache/config.json"
         )
         assert embeddings._model_offline_eligible("some/model", "") is True
+
+    @pytest.fixture
+    def minilm_snapshot(self, tmp_path):
+        repo = tmp_path / "hub" / "models--sentence-transformers--all-MiniLM-L6-v2"
+        revision = "a" * 40
+        (repo / "refs").mkdir(parents=True)
+        (repo / "refs" / "main").write_text(revision, encoding="utf-8")
+        snapshot = repo / "snapshots" / revision
+        (snapshot / "1_Pooling").mkdir(parents=True)
+        for name in (
+            "config.json", "modules.json", "model.safetensors", "tokenizer.json",
+            "sentence_bert_config.json", "1_Pooling/config.json",
+        ):
+            (snapshot / name).touch()
+        return snapshot
+
+    @pytest.mark.parametrize(
+        ("name", "local_dir", "cached"),
+        [
+            ("all-MiniLM-L6-v2", False, True),
+            ("sentence-transformers/all-MiniLM-L6-v2", False, True),
+            ("all-MiniLM-L6-v2", True, False),
+            ("other/all-MiniLM-L6-v2", False, False),
+            ("custom-embedder", False, False),
+        ],
+    )
+    def test_minilm_cache_identity(self, tmp_path, monkeypatch, minilm_snapshot, name, local_dir, cached):
+        monkeypatch.chdir(tmp_path)
+        if local_dir:
+            (tmp_path / name).mkdir()
+        cache = tmp_path / "hub"
+        ctor = Mock()
+        monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=ctor))
+
+        embeddings._load_model(name, str(cache), False, "")
+        ctor.assert_called_once_with(name, cache_folder=str(cache), local_files_only=cached, device="cpu")
+        assert embeddings.embedding_fingerprint({"model": name})["model"] == name
+
+    def test_minilm_cache_checks_pinned_revision(self, tmp_path, minilm_snapshot):
+        name = "sentence-transformers/all-MiniLM-L6-v2"
+        cache = str(tmp_path / "hub")
+        assert embeddings._model_offline_eligible(name, cache, minilm_snapshot.name)
+        assert not embeddings._model_offline_eligible(name, cache, "b" * 40)
+
+    @pytest.mark.parametrize(("original", "alternate"), [
+        ("model.safetensors", "pytorch_model.bin"),
+        ("tokenizer.json", "vocab.txt"),
+    ])
+    def test_cached_minilm_alternatives_stay_local(self, tmp_path, monkeypatch, minilm_snapshot, original, alternate):
+        (minilm_snapshot / original).rename(minilm_snapshot / alternate)
+        ctor = Mock()
+        monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=ctor))
+        embeddings._load_model("all-MiniLM-L6-v2", str(tmp_path / "hub"), False, "")
+        assert ctor.call_args.kwargs["local_files_only"] is True
+        assert os.environ["DISABLE_SAFETENSORS_CONVERSION"] == "1"
+
+    @pytest.mark.parametrize("missing", ["model.safetensors", "tokenizer.json"])
+    def test_interrupted_minilm_download_can_resume(self, tmp_path, monkeypatch, minilm_snapshot, missing):
+        (minilm_snapshot / missing).unlink()
+        ctor = Mock()
+        monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=ctor))
+        embeddings._load_model("all-MiniLM-L6-v2", str(tmp_path / "hub"), False, "")
+        assert ctor.call_args.kwargs["local_files_only"] is False
+        assert "HF_HUB_OFFLINE" not in os.environ
+
+    def test_local_embedder_does_not_block_a_missing_reranker_download(self, tmp_path, minilm_snapshot):
+        # The shipped name now takes the offline branch, which exports
+        # HF_HUB_OFFLINE before the reranker loads (#1898). The Hub latches that
+        # flag at import, so only a fresh interpreter shows whether a machine
+        # with a warm embedder can still fetch the cross-encoder.
+        code = textwrap.dedent("""
+            import os, sys
+            from types import SimpleNamespace
+            from unittest.mock import Mock
+            fake = SimpleNamespace(SentenceTransformer=Mock(), CrossEncoder=Mock())
+            sys.modules["sentence_transformers"] = fake
+            from retrieval import embeddings, rerank
+            embeddings._load_model("all-MiniLM-L6-v2", sys.argv[1], False, "")
+            rerank._load_cross_encoder("cross-encoder/ms-marco-MiniLM-L6-v2", None, sys.argv[1], False, "")
+            from huggingface_hub import constants
+            assert fake.SentenceTransformer.call_args.kwargs["local_files_only"] is True
+            assert os.environ["HF_HUB_OFFLINE"] == "1"
+            assert fake.CrossEncoder.call_args.kwargs["local_files_only"] is False
+            assert constants.HF_HUB_OFFLINE is False
+        """)
+        offline = {"HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "DISABLE_SAFETENSORS_CONVERSION"}
+        result = subprocess.run(
+            [sys.executable, "-c", code, str(tmp_path / "hub")],
+            cwd=Path(__file__).resolve().parents[1],
+            env={k: v for k, v in os.environ.items() if k not in offline},
+            capture_output=True, text=True, timeout=120, check=False,
+        )
+        assert result.returncode == 0, result.stderr
 
     def test_not_cached_when_probe_returns_the_negative_cache_sentinel(self, monkeypatch):
         # huggingface_hub's own "we already asked and it doesn't exist" marker --

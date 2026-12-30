@@ -46,10 +46,15 @@ os.environ["TOKENIZERS_PARALLELISM"] = "false"
 _MODEL_LOAD_MAX_ATTEMPTS = 3
 _MODEL_LOAD_RETRY_DELAY_SEC = 2.0
 
-# The one file every HF Hub model repo carries, used purely as a cheap presence
-# probe below -- confirmed present for the shipped default (all-MiniLM-L6-v2)
-# via a live fetch during development of this check.
-_CACHE_PROBE_FILENAME = "config.json"
+_MINILM_NAME = "all-MiniLM-L6-v2"
+_MINILM_REPO = f"sentence-transformers/{_MINILM_NAME}"
+# The Hub may cache config.json before downloading the weights. An interrupted
+# install still needs to fetch the missing files on the next attempt.
+_MINILM_PROBES = (
+    ("config.json",), ("modules.json",), ("sentence_bert_config.json",), ("1_Pooling/config.json",),
+    ("model.safetensors", "pytorch_model.bin"),
+    ("tokenizer.json", "vocab.txt"),
+)
 
 # sentence-transformers auto-selects a device via its own get_device_name()
 # ladder (cuda -> mps -> npu -> xpu -> hpu -> cpu) whenever SentenceTransformer(...)
@@ -86,11 +91,9 @@ def _model_offline_eligible(model_name: str, cache_dir: str, revision: str | Non
     huggingface_hub's own ``cache_dir``, so the same helper that library uses
     internally applies here unchanged.
 
-    Checks a single well-known file, not the model's full file set: knowing
-    every file a specific model needs would itself require asking the Hub.
-    That is the same level of certainty SentenceTransformer's own internal
-    cache check already accepts -- this is a cheap pre-check ahead of it, not a
-    replacement for it.
+    Check the shipped embedder's weights, tokenizer and module configuration.
+    Other repositories retain the generic config.json probe because their
+    layouts can differ. These checks establish presence, not file integrity.
 
     Any ambiguity -- huggingface_hub not importable yet, an unexpected return
     shape, a probe error -- resolves to False (not cached). That is the
@@ -103,18 +106,18 @@ def _model_offline_eligible(model_name: str, cache_dir: str, revision: str | Non
     except ImportError:
         return False
     try:
-        hit = try_to_load_from_cache(
-            repo_id=model_name, filename=_CACHE_PROBE_FILENAME, cache_dir=cache_dir or None, revision=revision
-        )
+        def cached(filename: str) -> bool:
+            hit = try_to_load_from_cache(
+                repo_id=model_name, filename=filename, cache_dir=cache_dir or None, revision=revision
+            )
+            # None and the Hub's negative-cache sentinel both mean unavailable.
+            return isinstance(hit, str)
+
+        if model_name != _MINILM_REPO:
+            return cached("config.json")
+        return all(any(cached(name) for name in alternatives) for alternatives in _MINILM_PROBES)
     except Exception:  # noqa: BLE001 -- a probe failure must never block model load
         return False
-    # try_to_load_from_cache returns the file path (str) on a real hit; None
-    # when never fetched; or a private sentinel object when the Hub previously
-    # answered "this file does not exist" for this repo/revision (itself only
-    # knowable from an earlier online call). Only the str case is a usable
-    # local copy -- checking isinstance rather than importing that sentinel
-    # keeps this from depending on a huggingface_hub internal name.
-    return isinstance(hit, str)
 
 
 def resolve_cache_dir(config_path: str, cache_dir: str | None) -> str:
@@ -231,12 +234,21 @@ def _load_model(model_name: str, cache_dir: str, offline_after_index: bool, conf
     sentence-transformers to huggingface_hub's download path, which gates
     independently of the (broken-for-this-purpose) is_offline_mode() global.
     """
-    eligible = _model_offline_eligible(model_name, cache_dir) or (
+    # SentenceTransformer expands the shipped short name unless it is a local
+    # path. Qualify only this probe. CrossEncoder uses a different namespace.
+    cache_id = model_name
+    if model_name == _MINILM_NAME and not os.path.exists(model_name):
+        cache_id = _MINILM_REPO
+    eligible = _model_offline_eligible(cache_id, cache_dir) or (
         offline_after_index and _index_or_bm25_present(config_path)
     )
     if eligible:
         os.environ["HF_HUB_OFFLINE"] = "1"
         os.environ["TRANSFORMERS_OFFLINE"] = "1"
+        if cache_id == _MINILM_REPO:
+            # Transformers may check the Hub in a conversion thread for .bin
+            # weights even with local_files_only if it imported the Hub earlier.
+            os.environ["DISABLE_SAFETENSORS_CONVERSION"] = "1"
 
     from sentence_transformers import SentenceTransformer
 
