@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from metrics import compute_spend, iter_spend, print_metrics
-from utils.spend import compare_vendor_cost, estimate_usd
+from utils.spend import PRICED_AS_OF, compare_vendor_cost, estimate_usd
 
 NOW = datetime(2026, 8, 16, 12, 0, tzinfo=UTC)
 
@@ -313,7 +313,7 @@ def test_unknown_model_usd_null_and_rate_unknown_counted() -> None:
 
 
 def test_stale_rate_table_warns_once(caplog: pytest.LogCaptureFixture) -> None:
-    now = datetime(2026, 9, 19, 12, 0, tzinfo=UTC)
+    now = datetime.fromisoformat(PRICED_AS_OF).replace(hour=12, tzinfo=UTC) + timedelta(days=31)
     events = [
         _record(
             days_ago=0,

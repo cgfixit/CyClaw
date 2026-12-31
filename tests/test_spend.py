@@ -424,10 +424,11 @@ def test_estimate_usd_claude_cache_ttl_residual_at_5m_rate() -> None:
 
 
 def test_rates_are_stale_after_thirty_days() -> None:
-    from datetime import UTC, datetime
+    from datetime import UTC, datetime, timedelta
 
-    assert spend.rates_are_stale(datetime(2026, 8, 20, tzinfo=UTC)) is False
-    assert spend.rates_are_stale(datetime(2026, 9, 19, tzinfo=UTC)) is True
+    priced = datetime.fromisoformat(spend.PRICED_AS_OF).replace(tzinfo=UTC)
+    assert spend.rates_are_stale(priced + timedelta(days=30)) is False
+    assert spend.rates_are_stale(priced + timedelta(days=31)) is True
 
 
 def test_estimate_usd_unknown_model_usd_none() -> None:
@@ -544,7 +545,6 @@ def test_estimate_usd_grok46_cached_and_long_band() -> None:
     assert row["long_input"] == 4.00
     assert row["long_output"] == 12.00
     assert row["long_prompt_threshold"] == 200_000.0
-    assert spend._RATE_VERIFIED["grok-4.6"] == "2026-09-02"
 
     short = {
         "input_tokens": 10_000,

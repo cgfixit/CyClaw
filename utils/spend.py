@@ -27,14 +27,14 @@ _DEFAULT_SPEND_FILE = "logs/spend.jsonl"
 STALE_AFTER_DAYS = 30
 
 # xAI Chat Completions: 100_000_000 ticks per USD cent → 10_000_000_000 ticks / $1.
-# https://docs.x.ai/developers/rest-api-reference/inference/chat (verified 2026-08-19)
+# https://docs.grok.com/developers/rest-api-reference/inference/chat (verified 2026-12-31)
 TICKS_PER_USD = 10_000_000_000
 
 # USD per 1M tokens. Hardcoded; no vendor billing API.
-# Rates: https://docs.x.ai/developers/pricing (grok-4.5 verified 2026-08-19) and
-# https://platform.claude.com/docs/en/about-claude/pricing (claude-sonnet-5
-# verified 2026-09-28; the page states the Sept 1 2026 rise to $3/$15 that the
-# launch pricing had scheduled will not occur, so $2/$10 is the standard price).
+# Rates: https://docs.grok.com/developers/pricing (docs.x.ai redirects there) and
+# https://platform.claude.com/docs/en/about-claude/pricing. _RATE_VERIFIED below
+# holds the date each row was checked. The Claude page states the Sept 1 2026 rise
+# to $3/$15 will not occur, so $2/$10 is claude-sonnet-5's standard price.
 # grok-4.5 ≥200k prompt bills the long-context band for ALL tokens in the request.
 # Claude cache writes split 5m vs 1h when usage.cache_creation is present.
 _RATES: dict[str, dict[str, float]] = {
@@ -57,7 +57,7 @@ _RATES: dict[str, dict[str, float]] = {
     # config.yaml's grok.model comment explicitly invites pinning grok-4.3 for
     # cost/window; without this row every such line priced as rate_unknown.
     # $1.25/$2.50 matches that comment; cached + ≥200k long band from
-    # https://docs.x.ai/developers/pricing (verified 2026-08-27).
+    # https://docs.grok.com/developers/pricing.
     "grok-4.3": {
         "input": 1.25,
         "output": 2.50,
@@ -67,8 +67,7 @@ _RATES: dict[str, dict[str, float]] = {
         "long_output": 5.00,
         "long_prompt_threshold": 200_000.0,
     },
-    # grok-4.6 flagship (verified 2026-09-02). Same $2/$6 short band as grok-4.5;
-    # official cached input is $0.50, not grok-4.5's $0.30.
+    # Same $2/$6 short band as grok-4.5, but cached input is $0.50, not $0.30.
     "grok-4.6": {
         "input": 2.00,
         "output": 6.00,
@@ -86,10 +85,10 @@ _RATES: dict[str, dict[str, float]] = {
 # PRICED_AS_OF is derived from the oldest date here and an absent row simply
 # would not lower it.
 _RATE_VERIFIED: dict[str, str] = {
-    "grok-4.5": "2026-08-19",
-    "claude-sonnet-5": "2026-09-28",
-    "grok-4.3": "2026-08-27",
-    "grok-4.6": "2026-09-02",
+    "grok-4.5": "2026-12-31",
+    "claude-sonnet-5": "2026-12-31",
+    "grok-4.3": "2026-12-31",
+    "grok-4.6": "2026-12-31",
 }
 
 # The OLDEST verified date above -- deliberately the oldest, not the most
