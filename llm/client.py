@@ -33,7 +33,7 @@ from urllib.parse import urlparse
 import httpx
 import yaml
 
-from utils.config_validation import resolve_grok_reasoning_effort, resolve_reasoning_effort
+from utils.config_validation import resolve_claude_effort, resolve_grok_reasoning_effort, resolve_reasoning_effort
 from utils.endpoint_trust import is_loopback_url
 from utils.errors import (
     ClaudeServiceError,
@@ -153,20 +153,23 @@ def _extract_claude_content(resp: httpx.Response) -> str:
         # stop_reason is a documented enum on the Messages response
         # (platform.claude.com/docs/en/api/messages, verified 2026-08-02); two
         # of its values produce a perfectly successful HTTP 200 carrying no
-        # answer, and they need opposite operator responses. Without this the
-        # caller's `except Exception` arm turned both into the same opaque
-        # "Claude error: ValueError" -- correct behavior (no retry; a refusal
-        # is terminal), but with nothing to act on.
+        # answer, and they need opposite operator responses. Both raise the
+        # typed error with fixed text: _post_with_retry passes a RAGError
+        # through unretried, but reduces any other exception to its type name,
+        # which would hide the reason.
         stop_reason = data.get("stop_reason") if isinstance(data, dict) else None
         if stop_reason == "refusal":
-            raise ValueError(
+            raise ClaudeServiceError(
                 "Claude declined this request (stop_reason=refusal) — a safety "
-                "decision, not a transport error; retrying will not help"
+                "decision, not a transport error; retrying will not help",
+                details={"stop_reason": stop_reason},
             )
         if stop_reason == "max_tokens":
-            raise ValueError(
+            raise ClaudeServiceError(
                 "Claude produced no text before hitting max_tokens "
-                "(stop_reason=max_tokens) — raise models.claude.max_tokens"
+                "(stop_reason=max_tokens) — raise models.claude.max_tokens "
+                "or lower models.claude.effort",
+                details={"stop_reason": stop_reason},
             )
         raise ValueError(f"empty Claude response: no text content (stop_reason={stop_reason!r})")
     # Same truncation visibility as _extract_content, in Anthropic's dialect.
@@ -416,7 +419,8 @@ def _post_with_retry(
                 service, type(e).__name__, attempt + 1,
             )
             raise on_other(e) from e
-        except RAGError:
+        except RAGError as e:
+            log.error("%s call failed: %s", service, e.code)
             raise
         except Exception as e:
             # Non-transient (e.g. malformed response body); fail fast, no retry.
@@ -946,6 +950,7 @@ class ClaudeClient:
         self.model = claude_cfg["model"]
         self.max_tokens = claude_cfg["max_tokens"]
         self.timeout = claude_cfg["timeout_sec"]
+        self.effort = resolve_claude_effort(claude_cfg)
         self.anthropic_version = claude_cfg.get("anthropic_version", "2023-06-01")
         self.retry_max, self.retry_backoff, self.retry_backoff_max = _read_retry(claude_cfg)
         self.api_key = (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
@@ -968,6 +973,14 @@ class ClaudeClient:
             raise ClaudeServiceError("ANTHROPIC_API_KEY not set",
                                      details={"required_env": "ANTHROPIC_API_KEY"})
 
+        payload: dict[str, object] = {
+            "model": self.model,
+            "max_tokens": self.max_tokens,
+            "messages": [{"role": "user", "content": prompt}],
+        }
+        if self.effort is not None:
+            payload["output_config"] = {"effort": self.effort}
+
         def do_post() -> httpx.Response:
             timeout = _call_timeout(self.timeout)
             self._budget.reserve()
@@ -978,11 +991,7 @@ class ClaudeClient:
                     "anthropic-version": self.anthropic_version,
                     "content-type": "application/json",
                 },
-                json={
-                    "model": self.model,
-                    "max_tokens": self.max_tokens,
-                    "messages": [{"role": "user", "content": prompt}],
-                },
+                json=payload,
                 timeout=timeout,
             )
 

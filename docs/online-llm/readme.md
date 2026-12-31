@@ -61,7 +61,15 @@ models:
     enabled: true    # shipped default; set false to disable Claude regardless of mode
     base_url: "https://api.anthropic.com/v1"
     model: "claude-sonnet-5"
+    max_tokens: 2048 # hard limit on thinking plus answer text
+    effort: "low"    # low | medium | high | xhigh | max
 ```
+
+Claude Sonnet 5 thinks before it answers, and that thinking counts toward
+`max_tokens`. If it uses the whole budget, the reply has no text and the error
+names `stop_reason=max_tokens`: raise `max_tokens` or lower `effort`. A blank
+or missing `effort` sends no level, which means the vendor default (`high` on
+Sonnet 5). Leave it blank for a model without effort support.
 
 Model ids drift; re-check `config.yaml` and the vendor model catalogs before
 enabling either provider in production.

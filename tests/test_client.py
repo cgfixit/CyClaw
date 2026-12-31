@@ -1953,8 +1953,9 @@ class TestClaudeStopReasonDiagnostics:
         client = self._client(tmp_path, monkeypatch)
         fake = _ScriptedPost([_claude_response({"content": [], "stop_reason": "refusal"})])
         client._client.post = fake
-        with pytest.raises(ClaudeServiceError):
+        with pytest.raises(ClaudeServiceError) as exc:
             client.generate("p")
+        assert "stop_reason=refusal" in exc.value.message
         # Terminal state: one attempt, no backoff. Retrying a safety decision
         # only spends money.
         assert len(fake.calls) == 1
@@ -1965,8 +1966,9 @@ class TestClaudeStopReasonDiagnostics:
         client = self._client(tmp_path, monkeypatch)
         fake = _ScriptedPost([_claude_response({"content": [], "stop_reason": "max_tokens"})])
         client._client.post = fake
-        with pytest.raises(ClaudeServiceError):
+        with pytest.raises(ClaudeServiceError) as exc:
             client.generate("p")
+        assert "models.claude.max_tokens" in exc.value.message
         assert len(fake.calls) == 1
         client.close()
 

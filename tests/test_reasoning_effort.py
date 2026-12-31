@@ -31,6 +31,7 @@ from fastapi.testclient import TestClient
 from guardrails.integration import _apply_guardrails_config
 from llm.client import LocalLLMClient, reset_local_backend_cache, resolve_local_backend
 from utils.config_validation import (
+    resolve_claude_effort,
     resolve_grok_reasoning_effort,
     resolve_reasoning_effort,
     validate_local_llm_reasoning_effort,
@@ -438,6 +439,39 @@ class TestCloudPayloadsUnchanged:
         client.close()
         assert "reasoning_effort" not in sent[0]
         assert "think" not in sent[0]
+        assert "output_config" not in sent[0]
+
+    def test_claude_payload_sends_the_shipped_effort(self, tmp_path, monkeypatch):
+        from llm.client import ClaudeClient
+
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "dummy")
+        shipped = yaml.safe_load(_SHIPPED_CONFIG.read_text(encoding="utf-8"))
+        cfg = yaml.safe_load(Path(self._cloud_cfg(tmp_path)).read_text(encoding="utf-8"))
+        cfg["models"]["claude"]["effort"] = shipped["models"]["claude"]["effort"]
+        client = ClaudeClient(cfg=cfg)
+        sent: list[dict] = []
+
+        def fake_post(url, **kwargs):
+            sent.append(kwargs["json"])
+            return httpx.Response(
+                200,
+                json={"content": [{"type": "text", "text": "ok"}]},
+                request=httpx.Request("POST", url),
+            )
+
+        client._client.post = fake_post
+        client.generate("hello")
+        client.close()
+        assert sent[0]["output_config"] == {"effort": "low"}
+
+    @pytest.mark.parametrize("bad", ["none", "adaptive", 3, True])
+    def test_claude_effort_rejects_unknown_levels(self, bad):
+        with pytest.raises(ConfigError, match="models.claude.effort"):
+            resolve_claude_effort({"effort": bad})
+
+    @pytest.mark.parametrize(("raw", "expected"), [(" MEDIUM ", "medium"), ("  ", None), (None, None)])
+    def test_claude_effort_normalizes_or_omits(self, raw, expected):
+        assert resolve_claude_effort({"effort": raw}) == expected
 
     def test_grok_payload_sends_low_reasoning_effort_not_think(self, tmp_path, monkeypatch):
         from llm.client import GrokClient
