@@ -91,6 +91,11 @@ class ContractTests(unittest.TestCase):
         for check in ("D4", "D6", "D8"):
             self.assertIn(f"DRIFT [{check}]", result.stdout)
 
+    def test_spaced_banned_pattern_count_is_drift(self) -> None:
+        path = self.root / ".claude/skills/CyClaw-Sandbox/test-specifications.md"
+        path.write_text(path.read_text(encoding="utf-8") + "\n- Covers all 33 banned patterns\n", encoding="utf-8")
+        self.assert_drift("D4")
+
     def test_stale_timeout_cannot_borrow_unrelated_correct_number(self) -> None:
         self.replace("CLAUDE.md", "| `780` | `api.graph_timeout_sec` |",
                      "| `779` | `api.graph_timeout_sec` |")

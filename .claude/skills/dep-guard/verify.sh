@@ -210,4 +210,20 @@ if [ "$rc" -ne 2 ] || ! echo "$out" | grep -q 'FAIL  \[D11\]'; then
   echo 'Conditional NeMo requirement: FAIL' >&2; echo "$out" >&2; exit 1
 fi
 echo 'Conditional NeMo requirement: PASS (D11 rejects a platform-only install)'
+
+# D12: a live pin in any skill doc must be the manifest's; plain history is exempt.
+d="$(_mktree)"
+mkdir -p "$d/.claude/skills/probe"
+printf 'Installs `torch==%s+cpu`. History: torch 0.0.1 was replaced.\n' "$real_pin" > "$d/.claude/skills/probe/SKILL.md"
+python3 "$checker" --repo-root "$d" 2>&1 | grep -q 'WARN  \[D12\]' && {
+  echo 'D12 current pin plus history: FAIL - flagged a clean doc' >&2; rm -rf "$d"; exit 1; }
+for cite in 'torch==9.9.9+cpu' 'torch-cpu-9.9.9-' 'huggingface_hub (**pinned 9.9.9**' 'nemoguardrails==9.9.9'; do
+  printf '%s\n' "$cite" > "$d/.claude/skills/probe/SKILL.md"
+  out="$(python3 "$checker" --repo-root "$d" --strict 2>&1)"; rc=$?
+  if [ "$rc" -ne 2 ] || ! echo "$out" | grep -q 'WARN  \[D12\]'; then
+    echo "D12 stale $cite: FAIL - expected exit 2 + D12, got $rc" >&2; echo "$out" >&2; rm -rf "$d"; exit 1
+  fi
+done
+rm -rf "$d"
+echo 'Stale skill-doc pin: PASS (D12 flags four citation forms, ignores history)'
 echo '== dep-guard verify: OK =='

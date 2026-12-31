@@ -31,7 +31,7 @@ python3 .claude/skills/dep-guard/check_deps.py            # add --strict to make
 
 It parses `pyproject.toml` (via `tomllib`) and `constraints.txt` for the pin
 checks, and reads `environment.yml`, `requirements*.txt`, the workflow YAMLs,
-the install scripts and the torch-citing docs for D8–D11 — importing nothing
+the install scripts, the torch-citing docs and every skill doc for D8–D12 — importing nothing
 third-party. Exit codes follow the repo convention: `0` pins hold · `2`
 a FAIL check tripped · `3` env/config error (a pin file missing or unparseable).
 `--strict` is the merge-gate form: the documented pins locked, not just the
@@ -51,7 +51,8 @@ It checks (severity in brackets):
 | D8 | FAIL/WARN | every listed CI workflow (`_CI_TORCH_FILES`: ci, pip-audit, devskim, copilot-setup-steps, nemo-guardrails) and install script that hardcodes a torch version agrees with the manifest pin (FAIL); stale doc / `.osv-scanner.toml` references are WARN. A new workflow that pins torch must be added to that list |
 | D9 | FAIL | `environment.yml` (conda CI lane) pins agree with the pip manifests |
 | D10 | FAIL | every workflow `--cov=` flag set covers every `[tool.coverage.run] source` entry — the check that catches a coverage source added to pyproject but not to `ci.yml`/the conda lane (or a stale doc count of the sources) |
-| D11 | FAIL | NeMo 0.24.1 is unconditional in all three base manifests, absent from test-only requirements, and `guardrails` remains an empty compatibility extra |
+| D11 | FAIL | `nemoguardrails==0.25.0` is unconditional in all three base manifests, absent from test-only requirements, and `guardrails` remains an empty compatibility extra |
+| D12 | WARN | every live pin a skill or command doc cites (`name==X.Y.Z`, `torch-cpu-X.Y.Z`, `name (**pinned X.Y.Z**`) is the manifest's pin. CI runs `--strict`, so a stale one blocks |
 
 ### Step 2 — Interpret failures
 
@@ -108,8 +109,9 @@ per rule — numpy floated to 2.x (D2), a `[standard]` extra on the constraints
 stale torch pins in a workflow, a synthetic Dockerfile and the doc/`.osv-scanner`
 citations (D8), an `environment.yml` pin the manifests moved past (D9), a
 pyproject pin missing from `constraints.txt` (D6), seven torch-tag shapes
-(D3), and the NeMo install contract (D11) — each asserting the expected exit
-code. The script enumerates its scenarios as it runs (22 at last count).
+(D3), the NeMo install contract (D11), and four forms of stale skill-doc pin
+(D12) — each asserting the expected exit code. The script enumerates its
+scenarios as it runs.
 Pure stdlib — no install needed. Note the real Dockerfile carries no
 `torch==` line any more (it installs the hashed torch lock), so D8's Docker
 scan passes trivially; `verify-deps` E5 is what holds Docker's torch in
@@ -150,5 +152,8 @@ lock-step with `constraints.txt`.
   moves into an optional extra, loses the release, or if the constraint
   carries any tag but `+cpu`. The checker still scans every
   `[project.optional-dependencies]` group for the other pins.
+- **History in a skill doc is written without `==`.** D12 reads `name==1.2.3`
+  as a live claim. "torch 2.13.0 was replaced" is ignored. Leave the version out
+  when the sentence works without it; then a bump never has to touch the file.
 - **Names are PEP 503-normalized.** `pydantic-core`, `pydantic_core`, and
   `Pydantic.Core` compare equal — do not rely on exact casing/punctuation.

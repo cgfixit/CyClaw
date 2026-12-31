@@ -627,11 +627,11 @@ def main(argv: list[str] | None = None) -> int:
     drift_files = []
     for name, text in cite_files.items():
         unit_bounds = _claim_unit_bounds(text)
-        for m in re.finditer(r"(\d+)[\s-]+(?:(banned_)?pattern)", text):
+        for m in re.finditer(r"(\d+)[\s-]+(?:(banned[_ ])?pattern)", text):
             claimed = int(m.group(1))
             if claimed == real_n or claimed <= 5:  # ignore small unrelated numbers
                 continue
-            if m.group(2):  # explicit "banned_pattern(s)" spelling, unambiguous
+            if m.group(2):  # explicit "banned_pattern(s)" / "banned pattern(s)", unambiguous
                 drift_files.append(f"{name} claims {claimed}")
                 continue
             for start, end in unit_bounds:

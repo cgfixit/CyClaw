@@ -24,7 +24,8 @@ copies silently go stale otherwise (D8; this happened for real on 2026-07-17
 and hung the `test`/`verify-install` CI jobs to their 30-minute timeout).
 The conda lane's environment.yml duplicates the manifests the same way and
 drifts the same way (D9; nltk stayed at 3.9.4 there after the manifests moved
-to 3.10.0, so conda CI tested a version the project never ships).
+to 3.10.0, so conda CI tested a version the project never ships). Skill docs
+that cite a pin drift the same way (D12).
 
 Severity:
     FAIL  a documented pin invariant is broken (exit 2).
@@ -287,11 +288,7 @@ _TORCH_DOC_FILES = (
     "docs/work/SETUP.md",
     ".github/copilot-instructions.md",
     ".claude/rules/PROJECT_RULES.md",
-    ".claude/skills/CyClaw-Sandbox/SKILL.md",
-    ".claude/skills/cyclaw-privacy/SKILL.md",
-    ".claude/skills/CyClaw-Optimize/SKILL.md",
-    ".claude/skills/index-doctor/SKILL.md",
-)
+)  # skill and command docs are globbed by D12, for every package
 
 
 def run_ci_pin_checks(root: Path, torch_pin: str | None) -> None:
@@ -520,6 +517,38 @@ def run_nemo_base_check(root: Path, pyproject: dict) -> None:
         fail("D11", "guardrails must remain an empty compatibility extra")
 
 
+# Agent docs D12 scans. Globbed, not listed: D8's hand-kept list never gained
+# cyclaw-gotchas or verify-deps, so both kept citing torch 2.13.0 after the
+# 2.14.1 bump, and no check covered any other package (otel-hardening cited
+# huggingface_hub 1.32.0 at a 2.8.0 pin).
+_SKILL_DOC_DIRS = (".claude/skills", ".claude/commands", ".agents/skills", ".codex")
+# A live citation is `name==1.2.3`, `name-cpu-1.2.3` (the torch cache key) or
+# `name (**pinned 1.2.3`. Write history as "name 1.2.3", which never matches.
+_DOC_PIN_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9_.-]*?)(?:==|-cpu-| \(\*\*pinned )(\d+(?:\.\d+)+)")
+
+
+def run_skill_doc_pin_check(root: Path, py_reqs: list[Req], con_reqs: list[Req]) -> None:
+    """D12: every live pin cited in a skill or command doc is the manifest's pin."""
+    print("D12 skill docs cite the manifest pins")
+    pins = {r.name: v.split("+")[0] for r in py_reqs + con_reqs if (v := _pin(r.spec)) is not None}
+    stale: list[str] = []
+    compared = 0
+    for base in _SKILL_DOC_DIRS:
+        for path in sorted((root / base).rglob("*.md")):
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                for m in _DOC_PIN_RE.finditer(line):
+                    pin = pins.get(_normalize(m.group(1)))
+                    if pin is None:
+                        continue
+                    compared += 1
+                    if m.group(2) != pin:
+                        stale.append(f"{path.relative_to(root).as_posix()}:{number}: {m.group(0)} (pin is {pin})")
+    if stale:
+        warn("D12", "skill doc(s) cite a stale pin: " + "; ".join(stale))
+    else:
+        ok("D12", f"all {compared} pin citation(s) in skill docs match the manifests")
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--repo-root", type=Path, default=None)
@@ -564,6 +593,7 @@ def main(argv: list[str] | None = None) -> int:
     run_environment_pin_check(root, py_reqs, con_reqs)
     run_coverage_source_check(root, pyproject)
     run_nemo_base_check(root, pyproject)
+    run_skill_doc_pin_check(root, py_reqs, con_reqs)
 
     strict_fail = args.strict and _warns
     print(f"\n{len(_fails)} failure(s), {len(_warns)} warning(s)"

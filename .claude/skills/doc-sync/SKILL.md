@@ -39,7 +39,7 @@ them wrongly. Exit `0` no drift · `2` drift found · `3` env error.
 | D1 | `.claude/skills/*/SKILL.md` | Every skill on disk appears in the CLAUDE.md skills table |
 | D2 | `pyproject [project.scripts]` | Every console entry point is named in CLAUDE.md |
 | D3 | `config.yaml` | Governed keyed Value/Setting table rows and fully qualified numeric assignments in CLAUDE.md agree with their own key; unrelated correct numbers cannot satisfy stale citations. Uncited tunables remain optional |
-| D4 | `banned_patterns` length | The "`<n>` patterns" claim is consistent across CLAUDE.md, config.yaml, guardrails, fsconnect |
+| D4 | `banned_patterns` length | The "`<n>` patterns" / "`<n>` banned patterns" claim is consistent across CLAUDE.md, config.yaml, the root docs, guardrails, fsconnect and every skill, command and Codex doc |
 | D5 | `gate.py`/`gate_ops.py`/`gate_auth.py`/`gate_memory.py` `@app` routes | Every API route is named in CLAUDE.md, and `setup-guide.md`'s REST section matches (both directions: undocumented and phantom routes) |
 | D6 | `.claude/settings.json` hooks | A "stop hook" claim is either backed by a wired Stop hook or accurately attributed to the session runtime |
 | D7 | `config.yaml` + `macos/ollama-mlx.env` | `docs/m5-48gb-coding-expectations.md` cites the shipped local model tag, `max_tokens`, timeouts, `max_context_tokens`, and `OLLAMA_CONTEXT_LENGTH`. Citation only; the no-stall inequality lives in config-guard C12 and `tests/test_m5_ollama_runtime_contract.py` |
