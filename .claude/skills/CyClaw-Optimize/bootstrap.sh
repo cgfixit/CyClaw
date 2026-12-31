@@ -13,11 +13,11 @@
 #   2. Ensures `main` is fetched and that we are on a fresh working branch cut
 #      from origin/main (creates one if missing; never force-resets an existing
 #      branch that already has work).
-#   3. Prints a repo inventory to seed the time-boxed scan (dirs, file counts,
+#   3. Prints a repo inventory to seed the scan (dirs, file counts,
 #      LOC, largest files, dependency manifests, CI workflows, recent commits).
 #
-# It deliberately does NOT: call the GitHub API (PR dedup is an MCP step the
-# agent runs), edit any code, or commit. Read-only except for git config + an
+# It deliberately does NOT: call the GitHub API (the agent lists open
+# PRs itself), edit any code, or commit. Read-only except for git config + an
 # optional branch create.
 #
 # Usage:
@@ -72,7 +72,7 @@ echo "merge-base with origin/main: $(git merge-base HEAD origin/main 2>/dev/null
 echo "commits ahead of origin/main: $(git rev-list --count origin/main..HEAD 2>/dev/null || echo '?')"
 
 # ---------------------------------------------------------------------------
-# 3. Repo inventory — seeds the time-boxed scan
+# 3. Repo inventory — seeds the scan
 # ---------------------------------------------------------------------------
 hr
 echo "REPO INVENTORY (scan seed)"
@@ -119,6 +119,4 @@ echo "## Recent commits on main (avoid re-doing landed work)"
 git log origin/main --oneline -n 12 2>/dev/null | sed 's/^/  /'
 
 hr
-echo "Bootstrap complete. Next: dispatch the 4-minute scan subagent (see SKILL.md)."
-echo "Then run the PR-dedup MCP step BEFORE selecting focus areas:"
-echo "  mcp__github__list_pull_requests(owner=CGFixIT, repo=CyClaw, state=open)"
+echo "Bootstrap complete. Next: list open PRs, then scan (SKILL.md steps 2 and 3)."

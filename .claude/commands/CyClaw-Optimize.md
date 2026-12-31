@@ -10,6 +10,6 @@ PR workflow.
 
 ## Notes
 
-- Dedup against open PRs (`list_pull_requests`) before scanning or implementing.
+- Check open PRs for overlap before scanning or implementing.
 - Each PR: one reviewable concern, draft, subscribed to its own activity events and driven to green.
 - Never touch a security invariant (`CLAUDE.md` §3) without arguing the change explicitly and re-running `invariant-guard`.

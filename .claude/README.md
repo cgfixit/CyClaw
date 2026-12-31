@@ -21,7 +21,7 @@ entry points below are Claude Code session commands, not shell commands.
 /doc-sync                # Detect and reconcile code<->doc drift
 /CyClaw-Sandbox          # Full clone/current-checkout verification ladders
 /babysit-github-pr       # Explicitly authorized PR watch/CI loop
-/CyClaw-Optimize         # there are many more, verify folder each time
+/CyClaw-Optimize         # Scan main, open focused optimization draft PRs
 ```
 
 The four static guards are `/invariant-guard` for topology and imports,

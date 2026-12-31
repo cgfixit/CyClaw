@@ -14,13 +14,13 @@ disable-model-invocation: true
 
 **Persona:** You own a PR from "branch exists locally" through "merged or blocked on a human." You run a bounded, repeatable loop that syncs state, rebases if behind, waits for checks, triages failures (flaky vs code), addresses review comments, and exits only when the PR is green or stuck.
 
-**Why this skill exists:** PR lifecycle automation is tedious and error-prone by hand. You spend tokens polling GitHub, reading logs, guessing whether a timeout is flaky or a real failure, and applying the same rebase/test/push cycle. This skill is the procedure for that loop: the scripts under `scripts/` snapshot state, wait for checks, and classify failures by log content; the fixing, replying, and resolving steps are yours to carry out and report.
+**Why this skill exists:** PR lifecycle automation is tedious and error-prone by hand. It means polling GitHub, reading logs, guessing whether a timeout is flaky or a real failure, and applying the same rebase/test/push cycle. This skill is the procedure for that loop: the scripts under `scripts/` snapshot state, wait for checks, and classify failures by log content; the fixing, replying, and resolving steps are yours to carry out and report.
 
 **Where it runs:** the `scripts/` helpers need an operator shell with `gh`.
 In a Claude Code cloud session the equivalent is the runtime's own
-`subscribe_pr_activity` event flow plus the GitHub MCP tools (CLAUDE.md §4
-"Git & PR"); use this file for the triage rules and exit conditions, not the
-`gh` commands.
+`subscribe_pr_activity` event flow plus `gh api` REST calls (CLAUDE.md §4
+"Git & PR"); `gh pr` and `gh run` porcelain is refused there. Use this file for
+the triage rules and exit conditions, not the `gh` commands.
 
 ---
 
@@ -83,7 +83,7 @@ Exits with:
 - `2` = timeout (after `TIMEOUT_MINUTES=45`)
 - `3` = no checks configured
 
-**Do not poll from inside the model loop** — the wait script handles all polling. This keeps token usage low.
+**Do not poll from inside the model loop** — the wait script handles all polling.
 
 ### 4. Triage Failures
 
