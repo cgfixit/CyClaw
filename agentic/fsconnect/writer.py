@@ -236,21 +236,17 @@ class FsWriter:
         the write/append site -- so the only operator-visible budget on a
         single payload size was whatever the filesystem itself enforced. Fail
         closed instead, before the bytes hit the disk, mirroring how the read
-        path bounds ``max_file_bytes``. Raised as ``FsWriteRefused`` so the
-        existing gate-failure plumbing surfaces it as a typed refusal rather
-        than a bare OSError mid-write. This fires BEFORE ``_executable`` so an
+        path bounds ``max_file_bytes``. Goes through ``_refuse`` like every
+        other gate, so it is audited and typed rather than a bare OSError
+        mid-write. This fires BEFORE ``_executable`` so an
         oversized payload can never leak its bytes/sha into a dry-run plan.
         """
         if len(data) > self.fs_cfg.max_write_bytes:
-            raise FsWriteRefused(
-                f"payload exceeds fsconnect.max_write_bytes "
-                f"({len(data)} > {self.fs_cfg.max_write_bytes})",
-                details={
-                    "op": op,
-                    "failed_gate": "max_write_bytes",
-                    "bytes": len(data),
-                    "max": self.fs_cfg.max_write_bytes,
-                },
+            self._refuse(
+                op, "max_write_bytes",
+                f"payload exceeds fsconnect.max_write_bytes ({len(data)} > {self.fs_cfg.max_write_bytes})",
+                "denied: payload over max_write_bytes",
+                extra={"bytes": len(data), "max": self.fs_cfg.max_write_bytes},
             )
 
     def _scan(self, data: bytes) -> list[str]:

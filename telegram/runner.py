@@ -277,7 +277,8 @@ def handle_inbound_text(
     answer = _extract_answer(result)
     try:
         outbound = tg_client.send_message(cfg, chat_id=chat_id, text=answer)
-    except TelegramRuntimeError as exc:
+    except (TelegramRuntimeError, TelegramRefused) as exc:
+        # TelegramRefused is send_message's own outbound rate limit.
         # The T3 confirm token was already claimed (and deleted) above, and if
         # online_provider is set post_query() already billed Grok/Claude for
         # this answer. A failed send here loses that paid answer silently: the
