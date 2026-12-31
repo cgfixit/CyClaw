@@ -1190,7 +1190,14 @@ def audit_log(event: dict, config_path: str = "config.yaml", cfg: dict | None = 
         record = dict(event)  # work on a shallow copy — never mutate the caller's dict
         if "query" in record and include_query_hash(cfg):
             raw_query = record.pop("query")
-            record["query_hash"] = query_fingerprint(raw_query, cfg)
+            try:
+                record["query_hash"] = query_fingerprint(raw_query, cfg)
+            except OSError as exc:
+                # The key file could not be created or read (disk full, no
+                # hard links). Keep the event without its fingerprint: the raw
+                # query is already popped, and dropping it would lose the audit.
+                record["query_hash_error"] = type(exc).__name__
+                logger.warning("audit_log could not fingerprint the query: %s", type(exc).__name__)
         redactors = _resolve_redactors(cfg)
         for key, value in list(record.items()):
             if key in _AUDIT_SKIP_KEYS:

@@ -111,6 +111,28 @@ class TestAuditLogWriteFailure:
         logger.audit_log(event, cfg=cfg)
         assert event == {"event": "test_event"}  # caller's dict is never mutated
 
+    def test_unusable_fingerprint_key_keeps_the_event_without_the_query(self, tmp_path, monkeypatch):
+        # First use creates the key file with os.link, which exFAT refuses.
+        audit = tmp_path / "audit.jsonl"
+        cfg = {
+            "logging": {"audit_file": str(audit), "audit_fields": {"include_query_hash": True}},
+            "policy": {"privacy": {
+                "query_fingerprint_key_env": "CYCLAW_TEST_UNSET_KEY",
+                "query_fingerprint_key_file": str(tmp_path / "privacy" / "k"),
+            }},
+        }
+
+        def _no_links(*_args, **_kwargs):
+            raise PermissionError(1, "Operation not permitted")
+
+        monkeypatch.setattr(logger.os, "link", _no_links)
+        logger.audit_log({"event": "rag_query", "query": "private words"}, cfg=cfg)  # must not raise
+        logger.close_audit_handles()
+        record = json.loads(audit.read_text())
+        assert record["query_hash_error"] == "PermissionError"
+        assert "query_hash" not in record
+        assert "private words" not in audit.read_text()
+
 
 # An operator rotating (logrotate without copytruncate, mv) or deleting
 # audit.jsonl under a running server: the cached handle used to keep appending

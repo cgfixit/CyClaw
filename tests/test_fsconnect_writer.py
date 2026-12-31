@@ -165,7 +165,7 @@ def test_audit_records_dryrun_and_applied(env):
 
 
 def test_fs_write_refuses_payload_over_max_write_bytes(env):
-    cfg, fs_cfg, cp, wz, _audit = env
+    cfg, fs_cfg, cp, wz, audit = env
     fs_cfg.writes_enabled = True
     fs_cfg.max_write_bytes = 64
     with FsWriter(cfg, fs_cfg, config_path=cp) as w:
@@ -174,6 +174,9 @@ def test_fs_write_refuses_payload_over_max_write_bytes(env):
     assert ei.value.details["failed_gate"] == "max_write_bytes"
     assert ei.value.details["bytes"] == 65
     assert ei.value.details["max"] == 64
+    refusal = json.loads(audit.read_text().splitlines()[-1])
+    assert refusal["event"] == "fsconnect_write_refused"
+    assert refusal["failed_gate"] == "max_write_bytes"
     # Nothing was written.
     assert not (wz / "big.txt").exists()
 

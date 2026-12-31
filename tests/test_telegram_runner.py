@@ -361,7 +361,16 @@ def test_hybrid_confirmation_state_error_is_audited_without_query(tmp_path: Path
     )
 
 
-def test_failed_send_after_a_paid_confirm_is_audited_before_propagating(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "failure",
+    [
+        TelegramRuntimeError("transport error", details={"method": "sendMessage", "retryable": True}),
+        TelegramRefused("outbound rate limit exceeded", details={"gate": "rate_limit"}),
+    ],
+)
+def test_failed_send_after_a_paid_confirm_is_audited_before_propagating(
+    tmp_path: Path, failure: Exception
+) -> None:
     """A billed hybrid answer that fails to deliver must leave a durable trace.
 
     The T3 token is claimed (and deleted) before post_query() bills the
@@ -381,11 +390,9 @@ def test_failed_send_after_a_paid_confirm_is_audited_before_propagating(tmp_path
         ),
         patch(
             "telegram.client.send_message",
-            side_effect=TelegramRuntimeError(
-                "transport error", details={"method": "sendMessage", "retryable": True}
-            ),
+            side_effect=failure,
         ),
-        pytest.raises(TelegramRuntimeError),
+        pytest.raises(type(failure)),
     ):
         handle_inbound_text(cfg, chat_id=42, text="paid but undelivered", update_id=21)
 
