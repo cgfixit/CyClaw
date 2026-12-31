@@ -1,42 +1,40 @@
 # Repository Guidelines
 
-Guidance for any AI agent working in CyClaw: Codex, Grok, Kimi, Perplexity, Claude, and CyClaw itself. Use the relevant task skill when its workflow adds needed project knowledge. Do not load every skill or full document for a minor edit. Explicit user instructions and existing authorization govern scope.
+For any AI agent working in CyClaw. Explicit user instructions govern scope. Load a skill or a long document only when the task needs it.
 
 ## Sources of truth
 
-Running code and `config.yaml` determine behavior. `CLAUDE.md` is the detailed operating contract; `INVARIANTS.md`, `docs/THREAT_MODEL.md`, and `.github/SECURITY.md` cover security; `.codex/Codex_instructions.md` covers Codex Git/PR practice. Read active workflows for CI and `setup-guide.md` for installation. Treat dated audits, memory, issues, and draft PRs as leads, not current guarantees.
+Running code and `config.yaml` determine behavior. `CLAUDE.md` is the detailed contract (routes, traps, commands). `INVARIANTS.md`, `docs/THREAT_MODEL.md` and `SECURITY.md` cover security, `setup-guide.md` installation, active workflows CI. Dated audits, memory, issues and draft PRs are leads, not guarantees.
 
-Before GitHub work, inspect the root, remote, branch, dirty state, and open PR overlap; fetch `origin/main`. Preserve unrelated edits and conflicts. Fast-forward only when safe; use an isolated checkout for divergent or dirty work. Never reset an unknown checkout.
+Before GitHub work, check the branch, dirty state and open-PR overlap, then fetch `origin/main`. Preserve unrelated edits. Use an isolated checkout for divergent or dirty work. Never reset an unknown checkout.
 
-## Project structure and current behavior
+## Structure and shipped behavior
 
-- `gate.py` exposes the FastAPI gateway; `gate_ops.py`, `gate_auth.py`, and `gate_memory.py` register route groups. `graph.py` owns answer routing. `retrieval/` implements ChromaDB/BM25 hybrid search and indexing; `llm/` owns model clients. `utils/` and `schemas/` hold shared contracts.
-- `retrieval/rerank.py` runs the local cross-encoder behind the vault-hit gate. Shipped `retrieval.min_rerank_score: null` audits the best logit without vetoing a hit; a numeric threshold may only turn a semantic hit into a miss. An unavailable reranker records `rerank_degraded`. Cache both retrieval models for offline use. BM25 remains JSON, never pickle.
-- `mcp_hybrid_server.py` exposes sanitized, retrieval-only MCP access; it has no generation or sampling path. Browser assets are in `static/`; tests are in `tests/`.
-- `agentic/` (now only the `fsconnect` and `netconnect` connectors), `sync/`, `guardrails/`, `telegram/`, and `opentweet/` are out of band. The six core modules named by I6 must not import them; use maintained bridges or subprocesses. `memory/` is a separate default-off subsystem.
+- `gate.py` is the FastAPI gateway; `gate_ops.py`, `gate_auth.py` and `gate_memory.py` register its route groups. `graph.py` owns routing, `retrieval/` hybrid search and indexing, `llm/` model clients, `utils/` and `schemas/` shared contracts.
+- `mcp_hybrid_server.py` is sanitized, retrieval-only MCP with no generation or sampling path.
+- `agentic/` (`fsconnect`, `netconnect`), `sync/`, `guardrails/`, `telegram/` and `opentweet/` are out of band. `memory/` is a separate default-off subsystem.
+- `retrieval.min_rerank_score: null` only audits the reranker's best logit. A number may turn a hit into a miss, never the reverse. BM25 stays JSON, never pickle.
 
-Read live switches before claiming a feature is active. Shipped mode is hybrid with Grok and Claude enabled, but external answers still require per-request confirmation and an available selected client. Auth, memory, fsconnect and netconnect master switches ship off. Guardrails ships on with NeMo as a base dependency and deterministic checks on degradation. Numbat's NDJSON projection ships on; its pre-action hook and CEL monitor ship off and do not score the stream at runtime.
+Read live switches before calling a feature active. Shipped mode is hybrid with Grok and Claude enabled, but each external answer needs per-request confirmation and an available client. Guardrails (NeMo, with deterministic checks when it degrades) and Numbat's NDJSON projection ship on. Numbat's pre-action hook and CEL monitor, auth, memory, sync, both connectors and both channels ship off.
 
-Both local answer nodes allow loopback or an exact hostname/IP in `models.local_llm.trusted_hosts` (ships `[]`); malformed destinations fail with typed `ENDPOINT_TRUST` errors. This is operator trust for local model context, not cloud consent or DNS pinning.
+Local generation accepts only loopback or an exact host in `models.local_llm.trusted_hosts` (ships `[]`); anything else fails with `ENDPOINT_TRUST`. That is operator trust, not cloud consent.
 
-`/query` requires session/device-token auth only when `auth.enabled` is literal true; same-origin checking always applies. API-key routes fail closed to Bearer keys and console cookies when `CYCLAW_API_KEY` is unset; an enabled admin login can still authorize them when auth is enabled. Console and admin cookies require their CSRF token on writes and are refused cross-site. `security.api_key_optional` ships false; when enabled it requires a loopback socket peer, no forwarding headers, and a non-cross-site request, without disabling auth/RBAC. `/index/build` is a special first-run route: it always requires loopback, no forwarding headers, and same origin; it requires an API-key credential once the key exists. Request bodies are capped by `security.max_request_body_bytes`.
+`/query` always enforces same-origin and needs a session or device token only when `auth.enabled` is literal true. API-key routes fail closed while `CYCLAW_API_KEY` is unset; only an enabled admin login also passes. Cookies are refused cross-site and need their CSRF token on writes. `security.api_key_optional` (ships false) needs a loopback socket peer, no forwarding headers and a non-cross-site request. `/index/build` always needs those same three, plus the key once one exists.
 
 ## Six security invariants
 
-1. Retrieval is the unconditional graph entry before generation.
-2. Graph edges enforce routing; inspect current nodes and routers before changing topology.
-3. External fallback requires hybrid mode and literal provider enablement at gateway client construction, then confirmation, selection, and availability in the graph. Destination checks and pre-action hooks can only narrow access.
-4. Every graph path converges on `audit_logger`, then END.
-5. `POST /soul/apply` requires a human reason, injection scan, and atomic replacement. Restore re-applies a vetted `.bak` without scanning; startup drift recovery and `/soul/reload` adopt on-disk content unscanned. Missing soul self-initializes at boot; read-only checks must not rewrite it.
-6. Preserve core/out-of-band import isolation and retrieval-only MCP behavior.
+1. Retrieval is the unconditional graph entry.
+2. Graph edges decide routing, never a model.
+3. External fallback needs hybrid mode, literal provider enablement, and confirmation of the selected, available provider. Destination checks and hooks can only narrow access.
+4. Every path converges on `audit_logger`, then END.
+5. `POST /soul/apply` needs a human reason, an injection scan and atomic replacement. Restore, startup drift recovery and `/soul/reload` do not enforce that scan. Read-only checks must not rewrite the soul.
+6. `gate.py`, `gate_ops.py`, `gate_auth.py`, `gate_memory.py`, `graph.py` and `mcp_hybrid_server.py` never import out-of-band modules, or the reverse. Use the existing bridges or subprocesses.
 
-Apply telemetry suppression before heavy imports, but do not describe it as a network firewall. Application, console, and Numbat logs have bounded writer queues; `audit.jsonl` remains synchronous and authoritative, so an audit-sink stall can hold a request. `/health` probes external providers only when `api.health_probe_external_providers` is true (ships false). Keep private corpus, raw queries, credentials, indexes, logs, and local databases out of commits and reports.
+Telemetry suppression runs before heavy imports; it is not a network firewall. `audit.jsonl` is synchronous and authoritative. Keep private corpus, raw queries, credentials, indexes, logs and local databases out of commits and reports.
 
-## Build, test, and coding conventions
+## Build, verify, style
 
-Use Python 3.12 and inspect an existing environment first. Follow the platform-specific hashed `locks/` instructions in `setup-guide.md`: plain Torch on macOS, `+cpu` on Linux/Windows. `constraints.txt` remains the ceiling for editable installs and tooling. Do not invent extras or copy stale pins. Once per clone, run `bash scripts/ensure-githooks.sh`.
-
-From the repository root, with the selected interpreter:
+Use Python 3.12 and an existing environment if there is one. Otherwise install the platform's hashed `locks/` per `setup-guide.md`: plain Torch on macOS, `+cpu` on Linux and Windows. `constraints.txt` caps editable installs. Do not invent extras or copy pins from memory. Run `bash scripts/ensure-githooks.sh` once per clone. From the root:
 
     python -m retrieval.indexer
     python gate.py
@@ -46,30 +44,20 @@ From the repository root, with the selected interpreter:
     python .claude/skills/dotenv-guard/check_dotenv.py
     python .claude/skills/doc-sync/doc_sync.py
 
-Set `GROK_API_KEY=dummy` for isolated verification; never spend real provider tokens routinely. Use disposable personality, index, and log paths when execution needs them, preserving the committed soul. Directly exercise changed behavior and inspect output and side effects first. Then use relevant lint/static checks (`actionlint` for changed workflows); let draft-PR Actions run broad suites and the 80% coverage gate. Run one focused test file when direct execution and static/CI evidence cannot exercise a concrete risk or an applicable gate requires it. Do not run full local suites, CI-style coverage, or LoRA tests routinely. Four Python 3.12 platform test legs gate shared routing, retrieval, auth, and security changes on the exact PR head. Ruff F/B/S blocks; broader Ruff/WPS is advisory; mypy needs `--explicit-package-bases` and is best-effort. Distinguish local, mock, native, live-provider, and hosted-CI evidence.
+Verify in this order: run the changed code and read its output and side effects, lint (`actionlint` for workflows), then let draft-PR Actions run the suites, the 80% coverage gate and the four platform test legs. Ruff F/B/S blocks; broader Ruff, WPS and mypy are advisory. Run one focused test file only when nothing else exercises the risk. Never run the full suite, coverage or LoRA tests routinely. Set `GROK_API_KEY=dummy`, spend no provider tokens, and use disposable soul, index and log paths. Say whether evidence is local, mocked, live-provider or CI.
 
-Before drafting a moderate or larger PR, update the README, the `docs/*.md` pages, and the dependency/install files the change touches, and delete stale or duplicated statements while there (`doc-sync`, `dep-guard`, `verify-deps`).
+A moderate or larger PR also updates the README, `docs/*.md` and dependency files it touches and deletes stale statements there.
 
-Use four-space indentation, typed Python, snake_case, the existing 120-column style, named logging, and config-owned tunables. Docstrings begin modules/functions; use `#` for class or inline commentary.
+Style: four spaces, typed Python, snake_case, 120 columns, named logging, tunables in config. Docstrings only at the top of a file or function, `#` elsewhere.
 
-## Skills and routines map
+## Skills
 
-Use the [Codex inventory](.codex/README.md) to select a skill from
-`.agents/skills/`. Each `SKILL.md` owns its trigger and workflow. Its
-`agents/openai.yaml` owns invocation policy. Other drivers use `.claude/skills/`
-where available. Skill selection leaves authorization with the user.
+Codex selects from `.agents/skills/` through the [inventory](.codex/README.md) and follows the [workflow overlay](.codex/Codex_instructions.md). Other drivers use `.claude/skills/`. A skill does not widen authorization. Live memory belongs in `docs/memories/`.
 
-Use the inventory's task references and validation commands when editing Codex
-guidance. The [Codex workflow overlay](.codex/Codex_instructions.md) covers
-publication and links the hosted prompt contracts. Keep live memory in
-`docs/memories/`.
+## Git, reviews, completion
 
-## Git, reviews, and completion
+Branch as `<driver>/<topic>` (`claude/`, `codex/`, `grok/`, `kimi/`, `agent/`, `CyClaw/`, `cyclaw/`). Commit as `[prefix] - subject` under the runtime's own identity, never `CyClaw Agent`. Keep an existing PR's branch when fixing it. Without explicit authorization, never commit or push `main`, merge, rewrite published history, comment, or request reviews. An authorized rewrite uses an exact-SHA `--force-with-lease`. Never pass `--no-verify` or set a hook's operator override.
 
-Develop on `<driver>/<topic>` using the tracked hook allowlist (`grok/`, `claude/`, `codex/`, `kimi/`, `agent/`, `CyClaw/`, `cyclaw/`). Commit subjects use `[prefix] - subject` per the PR template. Preserve an existing PR branch when fixing it, even if another driver created it. Never commit or push `main` or merge without explicit authorization. Never bypass hooks (`--no-verify`) or set their operator overrides. Commit as the runtime's own identity, never as `CyClaw Agent`, which belonged to CyClaw's agentic loop (removed 2026-10-18).
+Consolidate or stack PRs that share files, and trial-merge them in order. Refresh `origin/main` and the PR head before claiming readiness.
 
-Map overlapping files before multiple PRs. Consolidate related edits or stack real dependencies, trial-merge in the intended order, and reverify after integration. Refresh `origin/main` and the PR head before publication or readiness claims. Rewrite published history only with authorization and an exact-SHA `--force-with-lease`; never overwrite concurrent remote work.
-
-Validate review findings against the actual head and code path. A bot claim of a commit or PR is not remote evidence: check SHA, diff, reviews, mergeability, and CI separately. Use `.github/PULL_REQUEST_TEMPLATE.md` for authorized draft publication, stating invariant impact, directly run checks, CI-only checks, limits, risks, base, and merge order. Monitor the exact pushed head; report pending, skipped, disabled, and failed checks distinctly. Do not send comments or review requests without authorization.
-
-Flag workflows, Dockerfile, locks, hooks, guardrails, `INVARIANTS.md`, `SECURITY.md`, agent instructions and trusted hosted prompts for explicit human review in the PR.
+Check review findings against the actual head; a bot's claim is not evidence. Drafts follow `.github/PULL_REQUEST_TEMPLATE.md`. Report pending, skipped and failed checks separately, on the exact pushed head. Flag workflows, Dockerfile, locks, hooks, guardrails, security docs, agent instructions and hosted prompts for human review.
