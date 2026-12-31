@@ -121,21 +121,14 @@ class TestBuildIndexValidation:
 
 
 class TestBuildIndexConfigPropagation:
-    """build_index must build the semantic index with the embedding model from
-    the SAME config it was called with — not the default config.yaml.
+    """The initial config selects the model even if the file changes during a build."""
 
-    Query-time embeddings already honour config_path
-    (HybridRetriever.semantic_search -> get_embedding(query, self.config_path)).
-    If build_index embeds the corpus with a different model/dimension, the index
-    and the query vectors disagree and semantic retrieval silently breaks. This
-    test pins the contract that the config_path reaches get_embeddings_batch.
-    """
-
-    def test_config_path_reaches_embeddings(self, tmp_path):
+    def test_config_edit_during_build_does_not_change_the_encoder(self, tmp_path):
         corpus = tmp_path / "corpus"
         corpus.mkdir()
         (corpus / "a.md").write_text("hello world cyclaw retrieval fusion", encoding="utf-8")
         cfg = {
+            "models": {"embeddings": {"model": "A", "dim": 3, "cache_dir": "cache"}},
             "corpus": {"path": str(corpus), "extensions": [".md"]},
             "indexing": {
                 "chroma_path": str(tmp_path / "chroma"),
@@ -150,22 +143,21 @@ class TestBuildIndexConfigPropagation:
         with open(config_path, "w", encoding="utf-8") as f:
             yaml.dump(cfg, f)
 
-        fake_embeddings = MagicMock(return_value=[[0.1, 0.2, 0.3]])
-        # Stub the vector writer so build_index runs without a real ChromaDB/pgvector
-        # store; the assertion below verifies config_path forwarding to embeddings.
+        def edit_config(*args):
+            cfg["models"]["embeddings"]["model"] = "B"
+            config_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+            return load_corpus(*args)
+
         with (
-            patch("retrieval.indexer.get_embeddings_batch", fake_embeddings),
+            patch("retrieval.indexer.load_corpus", side_effect=edit_config),
+            patch("retrieval.embeddings._load_model") as load,
             patch("retrieval.indexer.get_vector_writer") as mock_get_writer,
         ):
-            mock_get_writer.return_value = MagicMock()
+            load.return_value.encode.return_value.tolist.return_value = [[0.1, 0.2, 0.3]]
             build_index(str(config_path))
 
-        assert fake_embeddings.called, "get_embeddings_batch was never called"
-        args, kwargs = fake_embeddings.call_args
-        passed_config = args[1] if len(args) > 1 else kwargs.get("config_path")
-        assert passed_config == str(config_path), (
-            f"build_index did not forward its config_path to get_embeddings_batch; got {passed_config!r}"
-        )
+        assert load.call_args.args[:2] == ("A", str((tmp_path / "cache").resolve()))
+        mock_get_writer.return_value.reset.assert_called_once_with({"model": "A", "dim": "3", "device": "cpu"})
 
     def test_build_index_stores_source_sha256_metadata(self, tmp_path):
         corpus = tmp_path / "corpus"
@@ -230,8 +222,7 @@ class TestBuildIndexConfigPropagation:
         ):
             build_index()
 
-        resolved_config = str((repo_root / "config.yaml").resolve())
-        assert embeddings.call_args.args[1] == resolved_config
+        assert embeddings.call_args.args[1].bm25_path == str((repo_root / "data/index/bm25.json").resolve())
         writer_cfg = get_writer.call_args.args[0]
         assert writer_cfg["indexing"]["chroma_path"] == str((repo_root / "data" / "chroma").resolve())
         assert (repo_root / "data" / "index" / "bm25.json").exists()
@@ -765,10 +756,10 @@ class TestMakeChunker:
         }
         config_path = tmp_path / "config.yaml"
         config_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
-        seen: list[str] = []
+        seen = []
         monkeypatch.setattr(indexer, "get_token_counter", lambda cp: seen.append(cp) or (_one_per_word, 256, 2))
         with (
-            patch("retrieval.indexer.get_embeddings_batch", side_effect=lambda texts, _cp: [[0.1]] * len(texts)),
+            patch("retrieval.indexer.get_embeddings_batch", side_effect=lambda texts, _cp: [[0.1]] * len(texts)) as batch,
             patch("retrieval.indexer.get_vector_writer", return_value=MagicMock()),
         ):
             build_index(str(config_path))
@@ -777,4 +768,5 @@ class TestMakeChunker:
         # Every document goes through the same chunker (two, so the per-chunk
         # loop cannot shadow it), and the model's tokenizer is loaded once.
         assert sorted(chunks) == ["w0 w1 w2 w3", "w3 w4 w5 w6", "w6 w7 w8 w9", "x0 x1 x2"]
-        assert seen == [str(config_path)]
+        assert seen == [batch.call_args.args[1]]
+        assert seen[0].bm25_path == str(tmp_path / "bm25.json")

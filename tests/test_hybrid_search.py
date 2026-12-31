@@ -350,7 +350,7 @@ class TestSemanticSearchBackendErrors:
                 raise RuntimeError("chromadb internal failure")
 
         fake = SimpleNamespace(
-            top_k_semantic=5, config_path="config.yaml", _vector_reader=_BoomReader(),
+            top_k_semantic=5, _embeddings=object(), _vector_reader=_BoomReader(),
         )
         with patch("retrieval.hybrid_search.get_embedding", return_value=[0.1, 0.2, 0.3]):
             with pytest.raises(EmbeddingServiceError, match="RuntimeError"):
@@ -363,7 +363,7 @@ class TestSemanticSearchBackendErrors:
                 return [{"text": "t", "score": 0.9, "source": "s.md", "chunk_id": 0, "stem_tags": []}]
 
         fake = SimpleNamespace(
-            top_k_semantic=5, config_path="config.yaml", _vector_reader=_OkReader(),
+            top_k_semantic=5, _embeddings=object(), _vector_reader=_OkReader(),
         )
         with patch("retrieval.hybrid_search.get_embedding", return_value=[0.1, 0.2, 0.3]):
             hits = HybridRetriever.semantic_search(fake, "q")

@@ -21,7 +21,7 @@ from rank_bm25 import BM25Okapi
 from utils.errors import EmbeddingServiceError, IndexNotFoundError
 from utils.logger import audit_log
 
-from .embeddings import embedding_fingerprint, get_embedding
+from .embeddings import EmbeddingSettings, get_embedding
 from .indexer import _anchor_index_paths, _resolve_config_path
 from .rerank import rerank_scores
 from .results import SearchResult
@@ -96,6 +96,7 @@ class HybridRetriever:
             self.cfg = _anchor_index_paths(yaml.safe_load(f), resolved_config_path)
 
         self.config_path = str(resolved_config_path)
+        self._embeddings = EmbeddingSettings.from_config(self.cfg, self.config_path)
         self._open_snapshot(retry=True)
 
         # A queued or timed-out worker can retain the previous graph. Keep its
@@ -181,7 +182,7 @@ class HybridRetriever:
         # retrieval/vector_store.py), so both legs come from one build even
         # while a later build is writing, or has written, another generation.
         if vector_backend(self.cfg) == "pgvector":
-            expected = embedding_fingerprint(self.cfg.get("models", {}).get("embeddings", {}))
+            expected = self._embeddings.fingerprint()
             if bm25_data.get("embedding_fingerprint") != expected:
                 raise IndexNotFoundError(
                     "pgvector index has a missing or mismatched embedding fingerprint. "
@@ -237,8 +238,7 @@ class HybridRetriever:
 
         try:
             actual = fingerprint_fn()
-            embeddings_cfg = (self.cfg.get("models") or {}).get("embeddings") or {}
-            expected = embedding_fingerprint(embeddings_cfg)
+            expected = self._embeddings.fingerprint()
         except Exception as e:  # noqa: BLE001 -- observability only, must never block retrieval
             logger.warning("Embedding fingerprint check failed (non-fatal): %s", e)
             return
@@ -281,7 +281,7 @@ class HybridRetriever:
     def semantic_search(self, query: str, k: int | None = None) -> list[SearchResult]:
         if k is None:
             k = self.top_k_semantic
-        emb = get_embedding(query, self.config_path)
+        emb = get_embedding(query, self._embeddings)
         # The vector reader returns normalized hits (text/score/source/chunk_id/
         # stem_tags) for whichever backend is configured; score is already the
         # cosine similarity (1 - distance), identical across ChromaDB and pgvector.

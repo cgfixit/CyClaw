@@ -3,8 +3,8 @@
 No Ollama. No external service required. The embedding model's device is
 hardcoded to CPU -- see EMBED_DEVICE below for why this is pinned rather than
 auto-selected.
-Caches the model AND the parsed config across calls to avoid reload/reparse
-overhead on the hot query path.
+Builds and readers capture their embedding settings once. Model and query
+caches can then be shared without rereading config on the retrieval path.
 
 Security note (2026-06):
 - We delegate model loading to sentence-transformers.
@@ -19,9 +19,11 @@ import os
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import Future
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import yaml
 
@@ -133,36 +135,11 @@ def resolve_cache_dir(config_path: str, cache_dir: str | None) -> str:
 
 
 def _index_or_bm25_present(config_path: str) -> bool:
-    """True if a COMPLETED retrieval index (BM25 json) already exists on disk.
+    """Check the reranker's offline_after_index policy against the BM25 manifest.
 
-    Backs the ``offline_after_index`` config flag (#1255 Phase B): an existing
-    index means the embedding model was already used once to build it, so on a
-    cache-probe miss it is still safe to refuse a fresh HF fetch rather than
-    guess -- unlike a genuinely fresh machine, which must be allowed to
-    bootstrap normally. Reads ``indexing.bm25_path`` straight from the raw
-    config rather than threading it through ``_embeddings_cfg`` (which only
-    ever parsed ``models.embeddings``).
-
-    Deliberately checks ONLY the BM25 sidecar, not ``indexing.chroma_path`` --
-    a prior version of this function also treated an existing Chroma
-    directory as "present," which was a real bug (caught in review):
-    ``retrieval.indexer.build_index()`` calls ``_ChromaWriter.reset()``,
-    which unconditionally ``mkdir()``s ``chroma_path`` as its very first
-    action, BEFORE the batch loop that calls ``get_embeddings_batch()`` (and
-    therefore this function, via ``_load_model()``) even once. On a
-    machine's first-ever build, a directory-existence check would see
-    "present" the moment ``reset()`` ran and force
-    ``local_files_only=True`` before the embedding model has ever been
-    cached -- breaking the exact fresh-bootstrap case this flag's own
-    design promises never to break. The BM25 file, by contrast, is written
-    LAST in ``build_index()``, via an atomic ``os.replace()`` strictly after
-    every embedding batch has already been fetched/generated -- its
-    presence is the one filesystem artifact that reliably means "a full
-    index build already completed," which is what this flag needs to know.
-
-    Any ambiguity -- unreadable/unparseable config, missing keys -- resolves to
-    False, the same fail-safe direction ``_model_offline_eligible`` takes: when
-    unsure, do not force offline mode.
+    The embedder captures this path when opening a reader or starting a build.
+    Only the manifest is written after all batches finish. Chroma creates its
+    directory before the first model load, when bootstrap still needs to work.
     """
     try:
         with open(config_path, encoding="utf-8") as f:
@@ -174,26 +151,16 @@ def _index_or_bm25_present(config_path: str) -> bool:
     return bool(bm25_path) and Path(bm25_path).is_file()
 
 
-# lru_cache memoizes a finished load but does not make concurrent misses wait
-# for each other, and gate.py serves queries on up to api.max_concurrent_queries
-# threads with no boot-time warm-up. Four simultaneous first queries therefore
-# each built the model (measured: 4 constructions for 4 callers). Callers go
-# through _load_model_single_flight, which serializes the miss.
+# Serialize model initialization because it also sets process-wide offline flags.
 _MODEL_LOAD_LOCK = threading.Lock()
-# "count" is the number of failed loads so far, "last" the most recent one's
-# exception. A caller that was already waiting on the lock when a load failed
-# shares that failure instead of repeating the retry loop (3 attempts, 2 s
-# sleeps): serialized, four queued callers would otherwise take 4x as long to
-# fail as four parallel ones did. A caller arriving after the failure retries
-# from scratch, as before. A counter, not a timestamp: Windows' monotonic clock
-# ticks about every 15 ms, so a retry right after a failure could carry the
-# same stamp and be handed a stale error. Mutated in place rather than rebound,
-# so no `global` statement is needed.
-_load_failures: dict[str, Any] = {"count": 0, "last": None}
+# Register arrivals separately so callers can join a load during its retries.
+_FLIGHTS_LOCK = threading.Lock()
+_flights: dict[tuple[str, str, bool, str], Future["SentenceTransformer"]] = {}
 
 
-@lru_cache(maxsize=1)
-def _load_model(model_name: str, cache_dir: str, offline_after_index: bool, config_path: str) -> "SentenceTransformer":
+# Keep the serving and rebuilding models warm while their readers overlap.
+@lru_cache(maxsize=2)
+def _load_model(model_name: str, cache_dir: str, offline_after_index: bool, bm25_path: str) -> "SentenceTransformer":
     """Load SentenceTransformer with security-conscious defaults.
 
     Note: sentence-transformers will use safetensors when available.
@@ -208,10 +175,7 @@ def _load_model(model_name: str, cache_dir: str, offline_after_index: bool, conf
 
     Sets HF_HUB_OFFLINE/TRANSFORMERS_OFFLINE when _model_offline_eligible finds
     this model already on disk, OR when ``offline_after_index`` is true and a
-    retrieval index already exists (see ``_index_or_bm25_present`` -- #1255
-    Phase B; off by default in config.yaml) -- see that function for why the
-    base case is conditional rather than unconditional. Deliberately only
-    ever SETS these to
+    completed BM25 manifest already exists. Deliberately only ever SETS these to
     "1" here; it never clears or overrides them when the model is not yet
     cached, so an operator who has already opted into full lockdown by
     sourcing docs/security-philosophy/cyclaw_telemetry_kill.env by hand keeps
@@ -240,7 +204,7 @@ def _load_model(model_name: str, cache_dir: str, offline_after_index: bool, conf
     if model_name == _MINILM_NAME and not os.path.exists(model_name):
         cache_id = _MINILM_REPO
     eligible = _model_offline_eligible(cache_id, cache_dir) or (
-        offline_after_index and _index_or_bm25_present(config_path)
+        offline_after_index and Path(bm25_path).is_file()
     )
     if eligible:
         os.environ["HF_HUB_OFFLINE"] = "1"
@@ -267,7 +231,7 @@ def _load_model(model_name: str, cache_dir: str, offline_after_index: bool, conf
     # Unreachable: the final attempt either returns or re-raises. Spelled out
     # rather than left to fall off the end, mirroring llm/client.py's retry
     # helper -- an implicit `return None` here would reach callers as
-    # `None.encode(...)`, and AttributeError is NOT in _cached_embedding's
+    # `None.encode(...)`, and AttributeError is NOT in get_embedding's
     # catch tuple, so it would escape the documented degrade-to-keyword path.
     log.error("embedding model load loop exited without return or raise -- this is a bug")  # pragma: no cover
     raise EmbeddingServiceError(  # pragma: no cover
@@ -275,45 +239,72 @@ def _load_model(model_name: str, cache_dir: str, offline_after_index: bool, conf
         details={"model": model_name},
     )
 
+
 def _load_model_single_flight(
-    model_name: str, cache_dir: str, offline_after_index: bool, config_path: str
+    model_name: str, cache_dir: str, offline_after_index: bool, bm25_path: str
 ) -> "SentenceTransformer":
-    """_load_model, but concurrent callers wait for one load instead of each running their own."""
-    failures_when_arrived = _load_failures["count"]
-    with _MODEL_LOAD_LOCK:
-        if _load_failures["count"] != failures_when_arrived and _load_failures["last"] is not None:
-            raise _load_failures["last"]
+    """Only concurrent callers loading the same model share its result or failure."""
+    key = (model_name, cache_dir, offline_after_index, bm25_path)
+    request: Future[SentenceTransformer] = Future()
+    with _FLIGHTS_LOCK:
+        flight = _flights.setdefault(key, request)
+    if flight is not request:
+        return flight.result()
+
+    try:
+        with _MODEL_LOAD_LOCK:
+            model = _load_model(*key)
+        flight.set_result(model)
+        return model
+    except BaseException as exc:
+        flight.set_exception(exc)
+        raise
+    finally:
+        # A saved exception's traceback would keep the reader and its pin alive.
+        with _FLIGHTS_LOCK:
+            del _flights[key]
+
+
+@dataclass(frozen=True, slots=True)
+class EmbeddingSettings:
+    model: str
+    dim: str
+    cache_dir: str
+    offline_after_index: bool
+    bm25_path: str
+
+    @classmethod
+    def from_config(cls, cfg: dict, config_path: str) -> "EmbeddingSettings":
+        """Capture the selection from the same config that names the generation."""
+        emb = (cfg.get("models") or {}).get("embeddings") or {}
+        return cls(
+            model=emb.get("model", ""),
+            dim=str(emb.get("dim", "")),
+            cache_dir=resolve_cache_dir(config_path, emb.get("cache_dir")),
+            offline_after_index=emb.get("offline_after_index") is True,
+            bm25_path=resolve_cache_dir(config_path, cfg.get("indexing", {}).get("bm25_path")),
+        )
+
+    def fingerprint(self) -> dict[str, str]:
+        return embedding_fingerprint({"model": self.model, "dim": self.dim})
+
+    def load(self) -> "SentenceTransformer":
+        if not self.model:
+            raise ValueError("models.embeddings.model is required for semantic retrieval")
         try:
-            return _load_model(model_name, cache_dir, offline_after_index, config_path)
-        except Exception as exc:
-            _load_failures["count"] += 1
-            _load_failures["last"] = exc
-            raise
+            return _load_model_single_flight(self.model, self.cache_dir, self.offline_after_index, self.bm25_path)
+        except FileNotFoundError as exc:
+            raise FileNotFoundError(
+                "Embedding files missing. Check models.embeddings.model and models.embeddings.cache_dir."
+            ) from exc
 
 
-@lru_cache(maxsize=8)
-def _embeddings_cfg(config_path: str) -> tuple:
-    """Read models.embeddings from config once per path (cached).
-
-    Returns (model_name, cache_dir, offline_after_index). Uses a context
-    manager so the config file handle is always closed -- the previous
-    ``yaml.safe_load(open(path))`` form leaked a descriptor on every call.
-
-    ``offline_after_index`` is compared against the literal ``True``, not
-    coerced with ``bool()`` -- ``bool()`` makes every non-empty YAML scalar
-    truthy, so a quoted ``offline_after_index: "false"`` (an easy typo) would
-    parse to the Python string ``"false"`` and enable the opt-in exactly
-    backwards (caught in review). Anything other than the literal boolean
-    ``true`` -- a stray string, 1, etc. -- resolves to disabled, the same
-    fail-safe direction the rest of this opt-in already takes.
-    """
+def _settings(config_path: str | EmbeddingSettings) -> EmbeddingSettings:
+    """Standalone path callers get the current file. Builds and readers already have a snapshot."""
+    if isinstance(config_path, EmbeddingSettings):
+        return config_path
     with open(config_path, encoding="utf-8") as f:
-        emb_cfg = yaml.safe_load(f)["models"]["embeddings"]
-    return (
-        emb_cfg["model"],
-        resolve_cache_dir(config_path, emb_cfg.get("cache_dir", "")),
-        emb_cfg.get("offline_after_index", False) is True,
-    )
+        return EmbeddingSettings.from_config(yaml.safe_load(f), config_path)
 
 
 def embedding_fingerprint(embeddings_cfg: dict) -> dict[str, str]:
@@ -324,10 +315,8 @@ def embedding_fingerprint(embeddings_cfg: dict) -> dict[str, str]:
     device than the one currently configured -- most notably an index built
     before EMBED_DEVICE existed, while sentence-transformers auto-selected
     mps/cuda. ``embeddings_cfg`` is the raw ``models.embeddings`` config
-    section (whatever ``.get()`` chaining callers already use), not the
-    ``_embeddings_cfg``-cached tuple -- callers that only have the model name
-    can pass ``{"model": name}``. Values are always stringified: they end up
-    as ChromaDB collection metadata, which only stores str/int/float/bool.
+    section. Callers can pass just ``{"model": name}``. Values are stringified for
+    ChromaDB collection metadata, which only stores str/int/float/bool.
     """
     return {
         "model": str(embeddings_cfg.get("model", "")),
@@ -357,26 +346,15 @@ def _default_query_cache_size() -> int:
 
 
 @lru_cache(maxsize=_default_query_cache_size())
-def _cached_embedding(text: str, config_path: str) -> tuple:
-    """Memoize query embeddings keyed on (text, config_path).
+def _cached_embedding(text: str, settings: EmbeddingSettings) -> tuple[float, ...]:
+    """Share immutable vectors across matching settings without retaining reader pins."""
+    return tuple(settings.load().encode(text, normalize_embeddings=True).tolist())
 
-    Encoding a query is a full SentenceTransformer forward pass -- the most
-    expensive step on the retrieval hot path. Identical queries (common in
-    practice) previously re-ran the model every time. The cached value is an
-    immutable tuple so it can be safely shared across callers.
 
-    Failures are wrapped as EmbeddingServiceError so hybrid_search's
-    documented degrade-to-keyword-only catch actually fires -- before this
-    wrap, a real model failure (missing package, corrupt cache_dir, OOM)
-    escaped as a raw ImportError/OSError/RuntimeError that nothing on the
-    query path caught, crashing the request instead of degrading.
-    lru_cache does not memoize exceptions, so a transient failure is retried
-    on the next call rather than poisoning the cache.
-    """
+def get_embedding(text: str, config_path: str | EmbeddingSettings = "config.yaml") -> list[float]:
+    """Allow hybrid search to fall back to keywords on a transient model failure."""
     try:
-        model_name, cache_dir, offline_after_index = _embeddings_cfg(config_path)
-        model = _load_model_single_flight(model_name, cache_dir, offline_after_index, config_path)
-        return tuple(model.encode(text, normalize_embeddings=True).tolist())
+        return list(_cached_embedding(text, _settings(config_path)))
     except EmbeddingServiceError:
         raise
     except (ImportError, OSError, RuntimeError, ValueError) as e:
@@ -385,28 +363,18 @@ def _cached_embedding(text: str, config_path: str) -> tuple:
             details={"error_type": type(e).__name__},
         ) from e
 
-def get_embedding(text: str, config_path: str = "config.yaml") -> list[float]:
-    return list(_cached_embedding(text, config_path))
 
 def reset_embedding_cache() -> None:
-    """Clear ALL embedding caches so a config/model swap takes full effect.
-
-    A model swap edits ``models.embeddings`` in config.yaml, so clearing only the
-    query-embedding memo (``_cached_embedding``) is not enough: the parsed config
-    (``_embeddings_cfg``) and the loaded SentenceTransformer (``_load_model``) are
-    independently cached and would keep serving the OLD model name and weights —
-    silently defeating the swap. Clear all three together so the next call
-    reloads from the current config.
-
-    ``cache_clear`` is resolved defensively because tests monkeypatch
-    ``_load_model`` with a plain callable that has no ``cache_clear`` attribute.
-    """
-    for cache in (_cached_embedding, _embeddings_cfg, _load_model):
+    """Evict vectors and loaded weights without changing a live reader's settings."""
+    for cache in (_cached_embedding, _load_model):
         clear = getattr(cache, "cache_clear", None)
         if clear is not None:
             clear()
 
-def get_token_counter(config_path: str = "config.yaml") -> tuple[Callable[[list[str]], list[int]], int, int]:
+
+def get_token_counter(
+    config_path: str | EmbeddingSettings = "config.yaml",
+) -> tuple[Callable[[list[str]], list[int]], int, int]:
     """Return ``(count, max_seq_length, special_tokens)`` for the embedding model.
 
     ``count(texts)`` gives each text's length in the model's own word pieces,
@@ -416,8 +384,7 @@ def get_token_counter(config_path: str = "config.yaml") -> tuple[Callable[[list[
     chunks with this rather than guessing from word counts. Like
     get_embeddings_batch, this is the build path: a load failure aborts.
     """
-    model_name, cache_dir, offline_after_index = _embeddings_cfg(config_path)
-    model = _load_model_single_flight(model_name, cache_dir, offline_after_index, config_path)
+    model = _settings(config_path).load()
     tokenizer = model.tokenizer
 
     def count(texts: list[str]) -> list[int]:
@@ -427,11 +394,12 @@ def get_token_counter(config_path: str = "config.yaml") -> tuple[Callable[[list[
     return count, int(model.max_seq_length), int(tokenizer.num_special_tokens_to_add(pair=False))
 
 
-def get_embeddings_batch(texts: list[str], config_path: str = "config.yaml") -> list[list[float]]:
-    # Deliberately NOT wrapped in EmbeddingServiceError: this is the index-build
-    # path (cyclaw-index), where a model failure must abort the build loudly --
-    # degrading here would silently produce a semantic index with missing
-    # vectors. Only the query path (_cached_embedding) soft-degrades.
-    model_name, cache_dir, offline_after_index = _embeddings_cfg(config_path)
-    model = _load_model_single_flight(model_name, cache_dir, offline_after_index, config_path)
-    return model.encode(texts, normalize_embeddings=True, show_progress_bar=True).tolist()
+def get_embeddings_batch(
+    texts: list[str], config_path: str | EmbeddingSettings = "config.yaml",
+) -> list[list[float]]:
+    """Abort publication if the encoder fails or disagrees with the declared width."""
+    settings = _settings(config_path)
+    vectors = settings.load().encode(texts, normalize_embeddings=True, show_progress_bar=True).tolist()
+    if settings.dim and vectors and len(vectors[0]) != int(settings.dim):
+        raise ValueError(f"models.embeddings.dim is {settings.dim} but the model produced {len(vectors[0])} values")
+    return vectors
