@@ -38,9 +38,8 @@ Numbers marked `(derive)` come from the running code or tree at verification
 time; never copy them from here. **Code, `config.yaml` and the tests on disk
 always win over this document.** Surfaces below were reconciled against main
 @ `d8c4170` (2026-12-31) by running Ladder L with every lane on (`--mock-ollama`,
-a built index, `--browser-python`: 70 PASS, 1 FAIL, 1 SKIP for rclone) and Quick
-Mode. The FAIL is `otel-hardening`'s review window, explained in the Gotchas. Any
-other disagreement on a fresh checkout is this document's next drift-fix.
+a built index, `--browser-python`: 71 PASS, 0 FAIL, 1 SKIP for rclone) and Quick
+Mode; a disagreement on a fresh checkout is this document's next drift-fix.
 
 ## Operator map -- which ladder proves what
 

@@ -537,9 +537,14 @@ INVENTORY: tuple[dict[str, object], ...] = (
         "versions": "external app (optional local provider)",
         "enforcement": "operationally separate; NO documented telemetry environment switch was found -- its "
                        "updater/model-catalog/cloud operations remain app-level policy the operator controls "
-                       "in the app itself. Do not invent a control",
-        "scope": "optional local inference", "reviewed": "2026-08-27",
-        "evidence": "negative finding recorded per issue #1135",
+                       "in the app itself. Do not invent a control. LM Link (`lms link disable` turns it off) "
+                       "lets the localhost server answer from a linked remote device, which CyClaw's loopback "
+                       "check cannot see",
+        "scope": "optional local inference (models.local_llm.fallback ships enabled: false)",
+        "reviewed": "2026-12-31",
+        "evidence": "negative finding of issue #1135 re-checked 2026-12-31: llms-full.txt names no telemetry or "
+                    "update switch, and the app privacy policy (updated 2026-10-19) says the app includes no "
+                    "telemetry, only update checks, model search/downloads and opt-in cloud features",
     },
     {
         "name": "numbat projection (+ cel-python)", "category": 4, "controls": {},
