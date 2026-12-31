@@ -146,18 +146,25 @@ Integrity note above for two of these): 3-layer semantic drift detection for
   content or use raw.githubusercontent.com. Don't pretend to have read what you
   couldn't fetch. (CWE-1022 / reverse tabnabbing is covered in `SKILL.md` §5.1.)
 
-### 8.9 Sonnet-5 API notes and model-tier provenance
+### 8.9 Sonnet API notes and model-tier provenance
 
-New tokenizer emits ~30% more tokens for the same text (per-token price
-unchanged, per-request cost up; resize max_tokens tuned for 4.6 or output
-truncates). Non-default temperature/top_p/top_k now return 400 (remove them).
-Manual extended thinking removed (400); use adaptive thinking + effort. Prefill
-still 400. Audit custom CyClaw wrappers/harnesses before swapping model ID to
-claude-sonnet-5, or a stale param becomes a prod bug. 1M context is default and
-max (no smaller variant). Cross-ref §5.5 for which tier to route a given task
-to; those routing rules were last verified against Sonnet 5's system card on
-2026-08-10 and never re-measured against Opus 5's own numbers — test his actual
-prompts empirically before treating routing as fully settled.
+Refreshed 2026-12-31 from Anthropic's bundled API reference (cached 2026-12-10).
+`config.yaml` ships `models.claude.model: claude-sonnet-5`; the current Sonnet
+is 5.6. Audit custom CyClaw wrappers before changing that ID, or a stale param
+becomes a prod bug.
+
+- **From 4.6 to any Sonnet 5.x:** the tokenizer emits ~30% more tokens for the
+  same text, so resize `max_tokens` tuned for 4.6 or output truncates.
+  Non-default `temperature`/`top_p`/`top_k`, manual thinking budgets and
+  assistant prefill all return 400.
+- **From 5 to 5.6, also:** thinking cannot be turned off (`disabled` is a 400),
+  effort defaults to `medium` instead of `high`, and forced `tool_choice`
+  (`any`/`tool`) is a 400.
+- **Opus 5.6 and Fable 5.2 require 30-day data retention**; Sonnet 5.6 does not.
+
+Cross-ref `SKILL.md` §5.5 for which tier to route a given task to. Refusal rates
+for the current tiers were never measured here, so test his actual prompts
+before treating routing as settled.
 
 This file was substantially authored 2026-09-02 by Claude Fable 5.1
 (`claude-fable-5-1`, Mythos-class tier above Opus) as a knowledge-handoff
@@ -190,3 +197,7 @@ running this skill cannot; `SKILL.md` §9 is written for the latter case.
 - **2026-10-04** — the version-history narrative moved out of `SKILL.md`'s
   header, and **2026-10-13** — §8.4's restated invariants, numbers, traps and
   git workflow were replaced by pointers to `CLAUDE.md` after they drifted.
+- **2026-12-31** — `SKILL.md` §5.5 and §8.9 moved to the current model tiers.
+  §5.5 now names versions on one line, and its "Opus refuses less" rationale
+  was dropped: it dated from Opus 4.8, and later Opus models shipped with
+  elevated cyber safeguards. The routing itself did not change.
