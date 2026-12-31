@@ -719,7 +719,7 @@ def _confirm_choices(providers: list[str], local_tag: str) -> str:
     if not providers:
         return (
             f"No external provider is available (offline mode, provider disabled, "
-            f"or its API key is unset), so {local_tag} will answer from its own knowledge."
+            f"or its API key is unset), so {local_tag} will answer locally."
         )
     labels = [_PROVIDER_LABELS[p] for p in providers]
     return f"Stay offline with {local_tag}, or " + " or ".join(labels) + "."

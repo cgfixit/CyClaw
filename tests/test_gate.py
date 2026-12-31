@@ -115,6 +115,10 @@ class TestQueryEndpoint:
         data = test_client.post("/query", json={"query": "q"}).json()
         assert data["available_providers"] == []
         assert "No external provider is available" in data["confirm_message"]
+        # The offline answer may still receive partial context, so the prompt
+        # must not claim the model relies only on its own knowledge (#1897).
+        assert "test-model will answer locally." in data["confirm_message"]
+        assert "own knowledge" not in data["confirm_message"]
         assert "Send to Grok" not in data["confirm_message"]
         assert "Send to Claude" not in data["confirm_message"]
         # Names the actual local model instead of the opaque "Offline Best

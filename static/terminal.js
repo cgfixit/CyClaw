@@ -556,22 +556,32 @@ function isStubAnswer(data) {
   return !answer || STUB_ANSWER_RE.test(answer);
 }
 
-function describeAnswerRoute(modelUsed, llmModel) {
-  // model_used is the stable role vocabulary (metrics.py buckets on it).
-  // Only the four answer roles get a sentence; blocked / denied / unavailable
-  // / empty / unknown return null so the meta row never claims a model answered.
+function describeAnswerRoute(modelUsed, llmModel, sources) {
+  // A route tells us which model received context, never which facts it used.
+  let destination;
   switch (modelUsed) {
     case 'local':
-      return `answered from your documents · ${llmModel || 'the local model'}`;
     case 'offline-best-effort':
-      return `not in your documents · answered locally by ${llmModel || 'the local model'} from its own knowledge`;
+      destination = 'Local';
+      break;
     case 'grok':
-      return `not in your documents · sent to ${llmModel || 'Grok'}`;
+      destination = 'Sent to Grok';
+      break;
     case 'claude':
-      return `not in your documents · sent to ${llmModel || 'Claude'}`;
+      destination = 'Sent to Claude';
+      break;
     default:
       return null;
   }
+  const hit = modelUsed === 'local';
+  const parts = hit ? [] : ['No confident match'];
+  parts.push(destination);
+  if (llmModel) parts.push(llmModel);
+  if (sources) {
+    if (!sources.length) parts.push('No passages supplied');
+    else parts.push(hit ? 'Retrieved context supplied' : 'Partial context supplied');
+  }
+  return parts.join(' · ');
 }
 
 function describeApiKeyError(err, fallback) {
@@ -1294,18 +1304,18 @@ async function submitQuery(confirmedOnline = null, onlineProvider = null, confir
     }
 
     // model_used stays the ROLE ("local" / "offline-best-effort" / "grok" /
-    // "claude" / blocked paths). The default meta row translates those roles
-    // into the plan's plain-language route sentence; raw fields stay available
-    // when advanced mode is on. Blocked/unavailable roles return no sentence
-    // so we never claim a model answered.
+    // "claude" / blocked paths). sources describes the passages included in
+    // the prompt. hit_count includes retrieval results that may be omitted.
+    // A missing sources field on older responses is different from an empty list.
     //
     // A 200 can still carry data.error (failed generation, destination-trust
     // reject, output-guard block) while model_used stays local/grok/claude.
     // Success copy must not run in that case -- the WARNING entry below is
     // the truthful path.
+    const sources = Array.isArray(data.sources) ? data.sources : null;
     const route = data.error
       ? null
-      : describeAnswerRoute(data.model_used, data.llm_model);
+      : describeAnswerRoute(data.model_used, data.llm_model, sources);
     const meta = [];
     if (route) {
       meta.push({ k: 'route', v: route });
@@ -1325,8 +1335,8 @@ async function submitQuery(confirmedOnline = null, onlineProvider = null, confir
     const answerIsStub = isStubAnswer(data);
     if (!answerIsStub) {
       const answerEl = document.getElementById(addEntry('answer', 'ANSWER', data.answer, meta));
-      if (answerEl && data.sources && data.sources.length > 0) {
-        addSources(answerEl, data.sources);
+      if (answerEl && sources && sources.length) {
+        addSources(answerEl, sources);
       }
     }
 
@@ -1560,11 +1570,16 @@ function fmtMaybeRank(value) {
 }
 
 function addSources(parentEl, sources) {
-  const toggle = document.createElement('div');
+  const label = `${sources.length} ${sources.length === 1 ? 'passage' : 'passages'}`;
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
   toggle.className = 'sources-toggle';
-  toggle.textContent = `▸ ${sources.length} sources`;
+  toggle.textContent = `▸ ${label}`;
+  toggle.setAttribute('aria-expanded', 'false');
 
   const list = document.createElement('div');
+  list.id = `${parentEl.id}-passages`;
+  toggle.setAttribute('aria-controls', list.id);
   list.className = 'sources-list';
 
   for (const s of sources) {
@@ -1590,10 +1605,9 @@ function addSources(parentEl, sources) {
   }
 
   toggle.addEventListener('click', () => {
-    list.classList.toggle('open');
-    toggle.textContent = list.classList.contains('open')
-      ? `▾ ${sources.length} sources`
-      : `▸ ${sources.length} sources`;
+    const expanded = list.classList.toggle('open');
+    toggle.setAttribute('aria-expanded', String(expanded));
+    toggle.textContent = `${expanded ? '▾' : '▸'} ${label}`;
   });
 
   parentEl.appendChild(toggle);

@@ -524,7 +524,7 @@ curl -s -X POST http://127.0.0.1:8787/index/build | python3 -m json.tool
 curl -s http://127.0.0.1:8787/index/status | python3 -m json.tool
 ```
 
-If the corpus does not answer it, the response comes back with
+If retrieval finds no confident match, the first response includes
 `needs_confirm: true` and a `confirm_message` instead of an answer. Re-POST the
 same query with your decision — this is the user gate, and it is the only way
 an external provider is ever reached:
@@ -545,6 +545,11 @@ curl -s -X POST http://127.0.0.1:8787/query \
 
 `online_provider` accepts only `"grok"` or `"claude"`. The request model is
 `extra='forbid'`, so a typo'd field name returns `422`, not a silent ignore.
+
+For an answer, the terminal counts passages from `sources`. These are the
+passages supplied to the model. A fallback can receive partial context or
+none. The Advanced view lists the number retrieved (`hit_count`), which
+can be higher. A match alone cannot establish that the answer is correct.
 
 ### Authentication routes (`/auth/*`, off by default)
 

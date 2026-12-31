@@ -813,16 +813,9 @@ def test_answer_route_copy_uses_stable_model_used_roles():
     assert "function describeAnswerRoute(" in js
     body = js.split("function describeAnswerRoute(", 1)[1].split("\n}", 1)[0]
     assert "case 'local':" in body
-    assert "answered from your documents · ${llmModel || 'the local model'}" in body
-    assert (
-        "not in your documents · answered locally by ${llmModel || 'the local model'} "
-        "from its own knowledge"
-    ) in body
     assert "case 'offline-best-effort':" in body
     assert "case 'grok':" in body
     assert "case 'claude':" in body
-    assert "not in your documents · sent to ${llmModel || 'Grok'}" in body
-    assert "not in your documents · sent to ${llmModel || 'Claude'}" in body
     assert "default:" in body
     assert "return null;" in body
     for blocked in (
@@ -831,7 +824,8 @@ def test_answer_route_copy_uses_stable_model_used_roles():
         assert f"case '{blocked}'" not in body
 
     submit = js.split("async function submitQuery(", 1)[1]
-    assert "describeAnswerRoute(data.model_used, data.llm_model)" in submit
+    # The Node render cases check labels and counts with more hits than supplied passages.
+    assert "describeAnswerRoute(data.model_used, data.llm_model, sources)" in submit
     assert "if (advancedMode)" in submit
     # The default row uses the friendly sentence; it must not still be the
     # raw role/mode/hits list for every visitor.
