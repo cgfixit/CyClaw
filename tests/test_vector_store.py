@@ -206,6 +206,46 @@ class TestChromaGenerations:
         fourth = _build(cfg, ["fourth"])
         assert _collections(cfg) == {third, fourth}
 
+    @pytest.mark.parametrize("failing_read", [None, 1, 2])
+    def test_retirement_removes_only_its_own_vector_folder(self, tmp_path, monkeypatch, failing_read):
+        """Chroma drops a collection's catalog rows but leaves its HNSW folder, so
+        every rebuild leaked one. A catalog that cannot be read, before or after
+        the drop, must not authorize any deletion."""
+        import chromadb
+        from chromadb.config import Settings
+
+        from retrieval.vector_store import _ChromaWriter, get_vector_reader
+
+        rows = [f"r{i}" for i in range(1100)]  # Chroma flushes a folder's data at 1000.
+        cfg = _gen_cfg(tmp_path)
+        root = Path(cfg["indexing"]["chroma_path"])
+        client = chromadb.PersistentClient(path=str(root), settings=Settings(anonymized_telemetry=False))
+        neighbour = client.create_collection("neighbour")
+        neighbour.add(ids=rows, embeddings=[[1.0, 0.0]] * len(rows))
+        (root / "not-ours").mkdir()
+        foreign = {p for p in root.iterdir() if p.is_dir()}
+
+        _publish(cfg, _build(cfg, rows))
+        retired_folder = {p for p in root.iterdir() if p.is_dir()} - foreign
+        assert len(retired_folder) == 1
+        live = _build(cfg, rows)
+        _publish(cfg, live)
+
+        real, reads = _ChromaWriter._segment_dirs, []
+
+        def _read(self, identity):
+            reads.append(identity)
+            return None if len(reads) == failing_read else real(self, identity)
+
+        monkeypatch.setattr(_ChromaWriter, "_segment_dirs", _read)
+        _build(cfg, rows)
+
+        left = {p for p in root.iterdir() if p.is_dir()}
+        assert (retired_folder <= left) is (failing_read is not None)
+        assert foreign <= left
+        assert len(_texts(get_vector_reader(cfg, live))) == 5
+        assert neighbour.count() == len(rows)
+
     def test_interrupted_build_does_not_restore_retired_ownership(self, tmp_path):
         """A killed embedder cannot restore a stale row after removing the reader pin."""
         from retrieval.vector_store import get_vector_writer, register_generation
