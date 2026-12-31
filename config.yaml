@@ -90,7 +90,11 @@ models:
     model: "claude-sonnet-5"   # Second external fallback; same gates and HTTP/retry policy as grok.
     anthropic_version: "2023-06-01"
     timeout_sec: 90
-    max_tokens: 2048
+    max_tokens: 2048    # hard limit on thinking plus answer text
+    # low | medium | high | xhigh | max. Missing or blank sends no level, so
+    # claude-sonnet-5 thinks at its default, high. Blank it for a model without
+    # effort support.
+    effort: "low"
     retry:
       max_retries: 2        # extra attempts beyond the first; 429 is retried, other 4xx/auth errors never
       backoff_base_sec: 1.0

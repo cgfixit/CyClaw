@@ -274,6 +274,10 @@ _VALID_REASONING_EFFORTS = frozenset({"none", "low", "medium", "high", "max"})
 _VALID_GROK_REASONING_EFFORTS = frozenset({"low", "medium", "high"})
 _DEFAULT_GROK_REASONING_EFFORT = "low"
 
+# Anthropic Messages API output_config.effort. There is no "none": on
+# claude-sonnet-5 thinking is on unless the request turns it off.
+_VALID_CLAUDE_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
+
 
 def resolve_reasoning_effort(llm_cfg: dict[str, Any]) -> str | None:
     """Normalized ``models.local_llm.reasoning_effort``, or None when unset.
@@ -348,6 +352,30 @@ def resolve_grok_reasoning_effort(grok_cfg: dict[str, Any]) -> str:
     if normalized not in _VALID_GROK_REASONING_EFFORTS:
         raise ConfigError(
             f"models.grok.reasoning_effort must be one of {valid}, got: {raw!r}",
+            details={"received": raw, "valid": valid},
+        )
+    return normalized
+
+
+def resolve_claude_effort(claude_cfg: dict[str, Any]) -> str | None:
+    """Normalized ``models.claude.effort``, or None when unset.
+
+    None omits the field, so the vendor default applies. Unlike Grok there is no
+    built-in fallback level: a Claude model without effort support rejects the
+    field, so an operator pinning one needs a way to leave it out.
+    """
+    if not isinstance(claude_cfg, dict):
+        return None
+    raw = claude_cfg.get("effort")
+    if raw is None:
+        return None
+    valid = sorted(_VALID_CLAUDE_EFFORTS)
+    normalized = raw.strip().lower() if isinstance(raw, str) else raw
+    if normalized == "":
+        return None
+    if not isinstance(normalized, str) or normalized not in _VALID_CLAUDE_EFFORTS:
+        raise ConfigError(
+            f"models.claude.effort must be one of {valid}, got: {raw!r}",
             details={"received": raw, "valid": valid},
         )
     return normalized

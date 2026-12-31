@@ -55,7 +55,8 @@ HTTP retry policy below is separate. Rail scope and limits:
   literal `api_key` values in either block, even with fallback disabled.
   The resolved local backend receives `reasoning_effort` only when its
   provider is `ollama`. Grok resolves its own reasoning effort and sends it
-  with `max_completion_tokens`; Claude uses the Messages API's `max_tokens`.
+  with `max_completion_tokens`; Claude uses the Messages API's `max_tokens`
+  and sends `models.claude.effort` as `output_config.effort` when it is set.
 - **External attempt budgets:** `utils/external_budget.py` reserves a slot
   before every Grok/Claude POST, retries included, using the shared
   `policy.external_call_limits` ledger. UTC daily/monthly ceilings persist
