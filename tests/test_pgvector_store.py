@@ -8,7 +8,8 @@ runs these for real.
 
 Uses hand-built unit embeddings (no sentence-transformers model needed) so the test
 is fast and deterministic: it verifies the cosine ORDER BY and the `1 - distance`
-score mapping reproduce ChromaDB's ranking, plus metadata round-trip.
+score mapping reproduce ChromaDB's ranking, plus metadata round-trip. The
+model-swap case runs the same indexer and retriever checks as ChromaDB.
 """
 
 import json
@@ -31,6 +32,12 @@ pytestmark = pytest.mark.skipif(
 )
 
 DIM = 384
+
+
+def test_pgvector_warm_model_swap(fresh_store, test_config, tmp_path, monkeypatch):
+    from tests.test_embeddings import check_warm_model_swap
+
+    check_warm_model_swap(test_config, tmp_path, monkeypatch, "pgvector")
 
 
 def _unit(vec):

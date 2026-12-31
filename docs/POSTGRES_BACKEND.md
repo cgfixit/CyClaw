@@ -106,8 +106,12 @@ within pgvector's strong range, so performance is not the deciding factor — th
 trade is **local-first vs. consolidate-on-Postgres**. Keep ChromaDB unless you are
 intentionally running server-backed.
 
-The BM25 file names the active `kb_chunks_g<12 hex>` table. Keep a distinct
-BM25 path, adjacent `.lock` database and hidden reader pins for each library.
+The BM25 file names the active `kb_chunks_g<12 hex>` table and records its
+embedding fingerprint. A reader rejects a missing or mismatched fingerprint.
+See [Changing embedding models](../retrieval/README.md#changing-embedding-models)
+for rebuild and recovery steps.
+
+Give each library its own BM25 path, adjacent `.lock` database and hidden reader pins.
 All readers of a generation need access to the same lock-capable manifest
 directory. Independent copies on separate hosts cannot coordinate reader
 lifetimes. Each new table has a random ownership marker in its table comment.

@@ -186,6 +186,9 @@ curl -s http://127.0.0.1:8787/index/status   # build progress
 
 ---
 
+Changing the embedding model requires a rebuild even if its dimension stays the same.
+See [Changing embedding models](retrieval/README.md#changing-embedding-models) for recovery after a previous warm switch.
+
 Removing the last document and rebuilding preserves the previous searchable index.
 Each library needs its own BM25 path. Keep the adjacent lock database and hidden reader pins together.
 Upgrade readers and writers together so rebuilds can safely retire unused vectors. To retire a library, follow

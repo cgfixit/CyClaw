@@ -920,7 +920,9 @@ metadata requests. An interrupted embedding download or a missing reranker
 may still need the Hub. Run a query with downloads allowed before going
 offline and check that `rerank_degraded` is false. If you opt into
 `offline_after_index` with a built index, a missing reranker stays unavailable
-and scoring falls back to cosine.
+and scoring falls back to cosine. With that setting, cache a replacement
+embedder before [changing models](retrieval/README.md#changing-embedding-models)
+or the rebuild will stop before publication.
 
 See `docs/security-philosophy/cyclaw_telemetry_kill.env` for the full reference
 list if you want to source it by hand for a locked-down deployment (it uses

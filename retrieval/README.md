@@ -1,7 +1,7 @@
 # `retrieval/` — hybrid search and indexing
 
-Local CPU embeddings and ChromaDB semantic search fuse with BM25 keyword
-search via Reciprocal Rank Fusion. Retrieval precedes every LLM call (I1).
+CyClaw combines semantic results from ChromaDB or pgvector with BM25 keyword
+results via Reciprocal Rank Fusion. Retrieval precedes every LLM call (I1).
 
 ## Modules
 
@@ -10,7 +10,7 @@ search via Reciprocal Rank Fusion. Retrieval precedes every LLM call (I1).
 | `results.py` | `SearchResult` shared by retrieval/memory fusion without importing Chroma/BM25 into memory. Re-exported from `hybrid_search.py`. |
 | `hybrid_search.py` | `HybridRetriever`: ChromaDB semantic leg + BM25Okapi keyword leg → RRF fusion (`retrieval.rrf_k`, shipped 60). Uses normalized per-leg scores to settle exact RRF ties. Caches BM25 score arrays per instance under a 32 MiB budget sized from the corpus (`_bm25_score_cache_entries`, #1818): up to 256 entries for corpora up to 16,384 chunks, proportionally fewer above that, never fewer than 1. Keeps semantic retrieval available when the corpus has no BM25 vocabulary and degrades to one leg when the other fails. |
 | `indexer.py` | Recursively ingests `data/corpus/`; `corpus.extensions` defaults to case-insensitive `.md`/`.txt`. Chunks by embedder tokens (`indexing.chunk_size`/`chunk_overlap`, shipped `chunk_unit: tokens`), sanitizes, and writes both indices. Run `python -m retrieval.indexer` or `cyclaw-index`. Startup and queries never build automatically; a missing index gives 503 `INDEX_NOT_FOUND`. `POST /index/build` runs a background build with progress at `GET /index/status`; it requires loopback, same origin, no forwarding headers, and operator credentials once `CYCLAW_API_KEY` exists. |
-| `embeddings.py` | Local sentence-transformers embeddings on CPU for consistent rankings (`EMBED_DEVICE`). Three LRU caches. The default MiniLM cache probe uses the full Hub ID while `embedding_fingerprint()` keeps the configured name to detect stale indexes. HF offline flags remain conditional. See [offline setup](../setup-guide.md#telemetry). |
+| `embeddings.py` | Each build and reader captures its own `EmbeddingSettings`. The CPU model cache holds up to two loads so a rebuild can overlap a serving reader. Query vectors are cached by text and settings. The default MiniLM cache probe uses the full Hub ID while the fingerprint keeps the configured name. See [offline setup](../setup-guide.md#telemetry). |
 | `rerank.py` | Local cross-encoder (`models.reranker`, shipped `cross-encoder/ms-marco-MiniLM-L6-v2`, CPU) behind the vault-hit gate's veto. `graph.retrieve_node` scores the chunks the model will see via `HybridRetriever.rerank_scores`; `hybrid_search` never calls it, so MCP never pays for it. Loads like the embedder (shared `cache_dir`, offline once cached, `offline_after_index` honoured), in float32, and is fail-soft: off or unavailable, the cosine rule decides alone. |
 | `vector_store.py` | Pluggable semantic backend: embedded ChromaDB `PersistentClient` (default, offline-first) or pgvector (`indexing.vector_backend: "pgvector"` + Postgres DSN). Applies the telemetry kill. Boot's `verify_telemetry_contract()` AST check refuses any `PersistentClient(...)` site missing `Settings(anonymized_telemetry=False)`. RRF and BM25 are backend-agnostic. |
 | `stemmer.py` | Porter-based stemmer with custom AI/DevOps/CyClaw vocabulary; avoids NLTK punkt (CVE surface). Pins `nltk==3.10.4` (3.10.3 closed a `PorterStemmer` DoS cluster) and caps every token at 256 chars before stemming as defense in depth (CVE-2026-81722). |
@@ -79,7 +79,26 @@ keyword signal.
   (default `2048` in `embeddings.py`), so it is overridable only via the
   `CYCLAW_EMBED_CACHE_SIZE` env var, not `config.yaml`.
 
-For pgvector, the BM25 manifest records the embedding model, dimension and device alongside the generation name. Rebuild after changing any of them. Older pgvector indexes require one rebuild to record their fingerprint.
+## Changing embedding models
+
+1. Set `models.embeddings.model` and `dim` together. Give different weights
+   distinct names or versioned paths. The fingerprint records the configured
+   model, dimension and CPU device. It cannot detect weights replaced in place.
+   Keep both models available while old readers finish.
+2. Rebuild even when the dimensions match. For a running gateway, call
+   `POST /index/build` and wait for `GET /index/status` to report `state: done`
+   before editing the config again. A missing model or a width mismatch stops
+   publication. Check `error` even if `index_ready` is true, since the previous
+   reader can still be serving.
+3. Restart other readers to pick up the new generation. Check the semantic
+   rank of a known document before and after restarting. Chroma stores the
+   fingerprint on its collection. pgvector uses the BM25 manifest and requires
+   one rebuild for older indexes without a fingerprint.
+
+**Recovery after a model switch on an older release (#1908).** A warm build
+could label old vectors with the new model. If you switched models this way,
+select the intended model, run `python -m retrieval.indexer` in a fresh
+process and restart all readers. Restarting alone preserves the incorrect vectors.
 
 ## Answer grounding
 

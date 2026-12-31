@@ -1,17 +1,12 @@
-"""Unit tests for retrieval/embeddings.py — the query-embedding cache layer.
+"""Offline checks for model selection, loading and query reuse across index builds."""
 
-embeddings.py had no dedicated test; it was only exercised indirectly via
-test_indexer.py mocking ``get_embeddings_batch``. The memoization that the
-module docstring calls out as the retrieval hot-path optimization
-(``_cached_embedding`` lru_cache + ``reset_embedding_cache``) had no regression
-test proving a repeat query is a cache hit. The heavy SentenceTransformer load
-(``_load_model``) is mocked, so no model download is required.
-"""
-
+import gc
 import os
 import subprocess
 import sys
 import textwrap
+import weakref
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -20,6 +15,75 @@ import pytest
 import yaml
 
 from retrieval import embeddings
+
+
+def check_warm_model_swap(test_config, tmp_path, monkeypatch, backend):
+    """Run both stores through the same two incompatible, equal-width embedding spaces."""
+    import numpy as np
+
+    from retrieval.hybrid_search import HybridRetriever
+    from retrieval.indexer import build_index
+    from utils.errors import EmbeddingServiceError
+
+    queries = []
+
+    class Encoder:
+        def __init__(self, name, *_args):
+            self.name = name
+
+        def encode(self, texts, **_kwargs):
+            def vector(text):
+                return [1.0, 0.0] if (text == "alpha") == (self.name == "A") else [0.0, 1.0]
+
+            if isinstance(texts, str):
+                queries.append((self.name, texts))
+                return np.array(vector(texts))
+            return np.array([vector(text) for text in texts])
+
+    monkeypatch.setattr(embeddings, "_load_model", Encoder)
+    cfg, path = test_config
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    for word in ("alpha", "beta"):
+        (corpus / f"{word}.md").write_text(word, encoding="utf-8")
+    cfg["corpus"]["path"] = str(corpus)
+    cfg["indexing"].update(vector_backend=backend, batch_size=1)
+
+    def rebuild(name):
+        cfg["models"]["embeddings"].update(model=name, dim=2)
+        Path(path).write_text(yaml.safe_dump(cfg), encoding="utf-8")
+        build_index(path)
+        return closing(HybridRetriever(path))
+
+    def failed_reader():
+        # A failed load's traceback reaches the reader and its generation pin.
+        reader = HybridRetriever(path)
+        with monkeypatch.context() as patch:
+            patch.setattr(embeddings, "_load_model", Mock(side_effect=OSError("missing model")))
+            with pytest.raises(EmbeddingServiceError, match="missing model"):
+                reader.semantic_search("uncached")
+        return weakref.ref(reader)
+
+    with rebuild("A") as old:
+        assert old.semantic_search("alpha")[0].text == "alpha"
+        with rebuild("B") as new:
+            assert new.semantic_search("alpha")[0].text == "alpha"
+        with rebuild("B") as same:
+            assert same.semantic_search("alpha")[0].text == "alpha"
+            assert old.semantic_search("beta")[0].text == "beta"
+        assert queries == [("A", "alpha"), ("B", "alpha"), ("A", "beta")]
+        embeddings.reset_embedding_cache()
+        with closing(HybridRetriever(path)) as reopened:
+            assert reopened.semantic_search("alpha")[0].text == "alpha"
+            assert old.semantic_search("beta")[0].text == "beta"
+
+    discarded = failed_reader()
+    gc.collect()
+    assert discarded() is None
+
+
+def test_chroma_warm_model_swap(test_config, tmp_path, monkeypatch):
+    check_warm_model_swap(test_config, tmp_path, monkeypatch, "chroma")
 
 
 def _write_cfg(tmp_path, model="test-model", cache_dir="", offline_after_index=False):
@@ -56,11 +120,9 @@ class _FakeModel:
 
 @pytest.fixture(autouse=True)
 def _reset_caches():
-    embeddings._cached_embedding.cache_clear()
-    embeddings._embeddings_cfg.cache_clear()
+    embeddings.reset_embedding_cache()
     yield
-    embeddings._cached_embedding.cache_clear()
-    embeddings._embeddings_cfg.cache_clear()
+    embeddings.reset_embedding_cache()
 
 
 @pytest.fixture
@@ -101,45 +163,41 @@ class TestResetCache:
         # After a cache clear the same query must re-run the model.
         assert fake_model.calls == 2
 
-    def test_reset_clears_config_and_query_caches(self, tmp_path, fake_model):
-        # Populate both the query memo and the per-path config cache.
+    def test_reset_clears_model_and_query_caches(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(embeddings, "_model_offline_eligible", lambda *_: False)
+        stub = SimpleNamespace(SentenceTransformer=Mock(return_value=_FakeModel()))
+        monkeypatch.setitem(sys.modules, "sentence_transformers", stub)
         cfg_path = _write_cfg(tmp_path)
         embeddings.get_embedding("hello", cfg_path)
         assert embeddings._cached_embedding.cache_info().currsize > 0
-        assert embeddings._embeddings_cfg.cache_info().currsize > 0
+        assert embeddings._load_model.cache_info().currsize > 0
         embeddings.reset_embedding_cache()
-        # ALL caches must be empty — not just the query memo.
         assert embeddings._cached_embedding.cache_info().currsize == 0
-        assert embeddings._embeddings_cfg.cache_info().currsize == 0
+        assert embeddings._load_model.cache_info().currsize == 0
 
-    def test_reset_picks_up_swapped_model(self, tmp_path):
-        # A model swap rewrites models.embeddings in the SAME config path.
+    def test_path_callers_pick_up_swapped_model_without_reset(self, tmp_path, monkeypatch):
+        load = Mock(return_value=_FakeModel())
+        monkeypatch.setattr(embeddings, "_load_model", load)
         cfg_path = _write_cfg(tmp_path, model="model-a")
-        assert embeddings._embeddings_cfg(cfg_path)[0] == "model-a"
+        embeddings.get_embedding("q", cfg_path)
         _write_cfg(tmp_path, model="model-b")
-        # Still stale until the caches are reset (the bug this fix closes:
-        # clearing only _cached_embedding left _embeddings_cfg serving model-a).
-        assert embeddings._embeddings_cfg(cfg_path)[0] == "model-a"
-        embeddings.reset_embedding_cache()
-        assert embeddings._embeddings_cfg(cfg_path)[0] == "model-b"
+        embeddings.get_embedding("q", cfg_path)
+        assert [call.args[0] for call in load.call_args_list] == ["model-a", "model-b"]
 
 
 class TestEmbeddingsCfg:
     def test_reads_model_and_cache_dir(self, tmp_path):
         cfg_path = _write_cfg(tmp_path, model="my-model", cache_dir="/tmp/cache")
-        assert embeddings._embeddings_cfg(cfg_path) == ("my-model", "/tmp/cache", False)
+        settings = embeddings._settings(cfg_path)
+        assert (settings.model, settings.cache_dir, settings.offline_after_index) == ("my-model", "/tmp/cache", False)
 
     def test_relative_cache_dir_resolves_from_config_dir(self, tmp_path):
         cfg_path = _write_cfg(tmp_path, model="my-model", cache_dir=".emb_cache")
-        assert embeddings._embeddings_cfg(cfg_path) == (
-            "my-model",
-            str((tmp_path / ".emb_cache").resolve()),
-            False,
-        )
+        assert embeddings._settings(cfg_path).cache_dir == str((tmp_path / ".emb_cache").resolve())
 
     def test_reads_offline_after_index_flag(self, tmp_path):
         cfg_path = _write_cfg(tmp_path, model="my-model", offline_after_index=True)
-        assert embeddings._embeddings_cfg(cfg_path) == ("my-model", "", True)
+        assert embeddings._settings(cfg_path).offline_after_index is True
 
     def test_quoted_string_false_does_not_enable_flag(self, tmp_path):
         # A quoted "false" is an easy typo and parses to the Python string
@@ -149,16 +207,18 @@ class TestEmbeddingsCfg:
         p = tmp_path / "config.yaml"
         with open(p, "w", encoding="utf-8") as f:
             f.write('models:\n  embeddings:\n    model: my-model\n    offline_after_index: "false"\n')
-        assert embeddings._embeddings_cfg(str(p)) == ("my-model", "", False)
-
-    def test_cfg_cached_per_path(self, tmp_path):
-        cfg_path = _write_cfg(tmp_path)
-        first = embeddings._embeddings_cfg(cfg_path)
-        second = embeddings._embeddings_cfg(cfg_path)
-        assert first is second  # served from the per-path cache
+        assert embeddings._settings(str(p)).offline_after_index is False
 
 
 class TestBatch:
+    def test_wrong_width_cannot_be_published(self, tmp_path, fake_model):
+        cfg_path = _write_cfg(tmp_path)
+        cfg = yaml.safe_load(Path(cfg_path).read_text(encoding="utf-8"))
+        cfg["models"]["embeddings"]["dim"] = 3
+        Path(cfg_path).write_text(yaml.safe_dump(cfg), encoding="utf-8")
+        with pytest.raises(ValueError, match=r"models\.embeddings\.dim"):
+            embeddings.get_embeddings_batch(["a"], cfg_path)
+
     def test_batch_encodes_all_texts(self, tmp_path, fake_model):
         cfg_path = _write_cfg(tmp_path)
         out = embeddings.get_embeddings_batch(["a", "bb", "ccc"], cfg_path)
@@ -211,13 +271,7 @@ class TestQueryCacheSize:
 
 
 class TestEmbeddingFailureWrapping:
-    """A model failure on the query path must surface as EmbeddingServiceError.
-
-    hybrid_search.hybrid_search() catches exactly EmbeddingServiceError around
-    the semantic leg to degrade to keyword-only; before the wrap in
-    _cached_embedding, raw ImportError/OSError/RuntimeError escaped that catch
-    and crashed the request instead of degrading.
-    """
+    """Hybrid search relies on EmbeddingServiceError to fall back to keywords."""
 
     def test_model_failure_raises_embedding_service_error(self, tmp_path, monkeypatch):
         from utils.errors import EmbeddingServiceError
@@ -262,12 +316,6 @@ class TestOfflineEligibility:
     heavy/network-dependent import is required. _load_model is lru_cache'd, so
     each test clears it to avoid a stale hit from a previous test's args.
     """
-
-    @pytest.fixture(autouse=True)
-    def _clear_load_model_cache(self):
-        embeddings._load_model.cache_clear()
-        yield
-        embeddings._load_model.cache_clear()
 
     @pytest.fixture(autouse=True)
     def _clean_offline_env(self, monkeypatch):
@@ -562,12 +610,6 @@ class TestOfflineAfterIndex:
     """
 
     @pytest.fixture(autouse=True)
-    def _clear_load_model_cache(self):
-        embeddings._load_model.cache_clear()
-        yield
-        embeddings._load_model.cache_clear()
-
-    @pytest.fixture(autouse=True)
     def _clean_offline_env(self, monkeypatch):
         # _load_model sets these directly via os.environ[...] = "1" (not via
         # monkeypatch), so without this, a real assignment during one test
@@ -601,7 +643,7 @@ class TestOfflineAfterIndex:
         cfg_path = _write_cfg(tmp_path, offline_after_index=False)
         monkeypatch.setattr(embeddings, "_model_offline_eligible", lambda name, cache: False)
         captured = self._install_fake_sentence_transformers(monkeypatch)
-        embeddings._load_model("some-model", "", False, cfg_path)
+        embeddings.get_embedding("q", cfg_path)
         assert captured.get("local_files_only") is False
 
     def test_fresh_machine_no_index_flag_on_still_bootstraps(self, monkeypatch, tmp_path):
@@ -610,7 +652,7 @@ class TestOfflineAfterIndex:
         cfg_path = _write_cfg(tmp_path, offline_after_index=True)
         monkeypatch.setattr(embeddings, "_model_offline_eligible", lambda name, cache: False)
         captured = self._install_fake_sentence_transformers(monkeypatch)
-        embeddings._load_model("some-model", "", True, cfg_path)
+        embeddings.get_embedding("q", cfg_path)
         assert captured.get("local_files_only") is False
 
     def test_index_build_in_progress_does_not_force_offline(self, monkeypatch, tmp_path):
@@ -626,7 +668,7 @@ class TestOfflineAfterIndex:
         (tmp_path / "index" / "chroma_db").mkdir(parents=True)  # writer.reset()'s side effect
         monkeypatch.setattr(embeddings, "_model_offline_eligible", lambda name, cache: False)
         captured = self._install_fake_sentence_transformers(monkeypatch)
-        embeddings._load_model("some-model", "", True, cfg_path)
+        embeddings.get_embedding("q", cfg_path)
         assert captured.get("local_files_only") is False
 
     def test_index_present_flag_on_cold_probe_forces_offline(self, monkeypatch, tmp_path):
@@ -636,7 +678,10 @@ class TestOfflineAfterIndex:
         # by the on-disk index -- this is the whole point of the flag.
         monkeypatch.setattr(embeddings, "_model_offline_eligible", lambda name, cache: False)
         captured = self._install_fake_sentence_transformers(monkeypatch)
-        embeddings._load_model("some-model", "", True, cfg_path)
+        settings = embeddings._settings(cfg_path)
+        # Another library can be configured before this reader's first cache miss.
+        Path(cfg_path).write_text("indexing: {bm25_path: other.json}", encoding="utf-8")
+        embeddings.get_embedding("q", settings)
         assert captured.get("local_files_only") is True
 
     def test_index_present_flag_off_cold_probe_stays_online(self, monkeypatch, tmp_path):
@@ -646,7 +691,7 @@ class TestOfflineAfterIndex:
         self._write_completed_index(tmp_path)
         monkeypatch.setattr(embeddings, "_model_offline_eligible", lambda name, cache: False)
         captured = self._install_fake_sentence_transformers(monkeypatch)
-        embeddings._load_model("some-model", "", False, cfg_path)
+        embeddings.get_embedding("q", cfg_path)
         assert captured.get("local_files_only") is False
 
 
@@ -668,10 +713,6 @@ class TestEmbeddingFingerprint:
 class TestLoadModelSingleFlight:
     """Concurrent cold callers share one load, and one failure, instead of each repeating it."""
 
-    @pytest.fixture(autouse=True)
-    def _no_stale_failure(self, monkeypatch):
-        monkeypatch.setattr(embeddings, "_load_failures", {"count": 0, "last": None})
-
     def test_load_runs_while_holding_the_lock(self, monkeypatch):
         held = []
 
@@ -684,35 +725,38 @@ class TestLoadModelSingleFlight:
         assert held == [True]
         assert not embeddings._MODEL_LOAD_LOCK.locked()
 
-    def test_caller_queued_behind_a_failing_load_shares_the_failure(self, monkeypatch):
+    @pytest.mark.parametrize("follower_model", ["m", "other"])
+    def test_only_callers_waiting_for_the_same_model_share_a_failure(self, monkeypatch, follower_model):
         import threading
 
         follower_waiting = threading.Event()
         follower_result = []
-        real_lock = embeddings._MODEL_LOAD_LOCK
+        real_lock = embeddings._FLIGHTS_LOCK
 
         class _SignallingLock:
-            """Signals once the follower has captured its failure count and is about to block."""
+            """Hold the leader until the follower has joined or registered its own load."""
 
             def __enter__(self):
-                if threading.current_thread().name == "follower":
-                    follower_waiting.set()
                 return real_lock.__enter__()
 
             def __exit__(self, *exc_info):
+                if threading.current_thread().name == "follower":
+                    follower_waiting.set()
                 return real_lock.__exit__(*exc_info)
 
-        monkeypatch.setattr(embeddings, "_MODEL_LOAD_LOCK", _SignallingLock())
+        monkeypatch.setattr(embeddings, "_FLIGHTS_LOCK", _SignallingLock())
         loads = []
 
         def follower():
             try:
-                embeddings._load_model_single_flight("m", "", False, "c.yaml")
+                follower_result.append(embeddings._load_model_single_flight(follower_model, "", False, "bm25.json"))
             except OSError as exc:
                 follower_result.append(exc)
 
-        def failing_leader_load(*_args):
-            loads.append(1)
+        def failing_leader_load(name, *_args):
+            loads.append(name)
+            if name == "other":
+                return "loaded"
             thread = threading.Thread(target=follower, name="follower")
             thread.start()
             assert follower_waiting.wait(timeout=10)
@@ -720,12 +764,16 @@ class TestLoadModelSingleFlight:
 
         monkeypatch.setattr(embeddings, "_load_model", failing_leader_load)
         with pytest.raises(OSError, match="leader failure") as leader:
-            embeddings._load_model_single_flight("m", "", False, "c.yaml")
+            embeddings._load_model_single_flight("m", "", False, "bm25.json")
         for thread in threading.enumerate():
             if thread.name == "follower":
                 thread.join(timeout=10)
-        assert loads == [1], "the queued caller must not repeat the retry loop"
-        assert follower_result == [leader.value]
+        if follower_model == "m":
+            assert loads == ["m"], "the queued caller must not repeat the retry loop"
+            assert follower_result == [leader.value]
+        else:
+            assert loads == ["m", "other"]
+            assert follower_result == ["loaded"]
 
     def test_retry_after_a_failure_runs_a_fresh_load_even_on_a_frozen_clock(self, monkeypatch):
         # Windows' monotonic clock ticks about every 15 ms, so back-to-back calls can share a

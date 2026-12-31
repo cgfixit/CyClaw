@@ -42,7 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import yaml  # noqa: E402
 
-from retrieval.embeddings import embedding_fingerprint, get_embedding, get_embeddings_batch  # noqa: E402
+from retrieval.embeddings import EmbeddingSettings, get_embedding, get_embeddings_batch  # noqa: E402
 from retrieval.indexer import (  # noqa: E402
     _anchor_index_paths,
     _resolve_config_path,
@@ -131,19 +131,18 @@ class _SqliteVecPrototype:
         self._conn.close()
 
 
-def _build_chunks(cfg: dict) -> tuple[list[str], list[dict]]:
+def _build_chunks(cfg: dict, config_path: str, settings: EmbeddingSettings) -> tuple[list[str], list[dict]]:
     corpus_path = cfg["corpus"]["path"]
     extensions = cfg["corpus"]["extensions"]
-    config_path_str = cfg.get("_config_path_str", "config.yaml")
 
     docs = load_corpus(corpus_path, extensions)
-    split_document = make_chunker(cfg, config_path_str)
+    split_document = make_chunker(cfg, settings)
     all_chunks: list[str] = []
     all_metadata: list[dict] = []
     for source, content in docs:
         chunks = split_document(content)
         for i, chunk in enumerate(chunks):
-            all_chunks.append(sanitize_chunk(chunk, config_path_str))
+            all_chunks.append(sanitize_chunk(chunk, config_path))
             all_metadata.append({"source": source, "chunk_id": i})
     return all_chunks, all_metadata
 
@@ -169,29 +168,16 @@ def main(argv: list[str] | None = None) -> int:
         resolved_config_path = _resolve_config_path(args.config)
         config_path_str = str(resolved_config_path)
         cfg = _anchor_index_paths(load_config(config_path_str), resolved_config_path)
-        cfg["_config_path_str"] = config_path_str
-        dim = int(cfg.get("models", {}).get("embeddings", {}).get("dim", 384))
-        chunks, metadata = _build_chunks(cfg)
-    except (OSError, ValueError, yaml.YAMLError, RAGError) as exc:
-        print(f"Environment/config error: {exc}", file=sys.stderr)
-        return 3
-    if not chunks:
-        print("No corpus chunks found -- check config.yaml's corpus.path", file=sys.stderr)
-        return 3
-    print(f"Corpus: {len(chunks)} chunks", file=sys.stderr)
-
-    try:
-        embeddings = get_embeddings_batch(chunks, config_path_str)
-    except (RAGError, ImportError, OSError, RuntimeError, ValueError) as exc:
-        # get_embeddings_batch() deliberately does NOT wrap _load_model()
-        # failures in RAGError (retrieval/embeddings.py's own docstring: the
-        # index-build path must abort loudly, unlike the query path's
-        # _cached_embedding, which does wrap for soft-degrade). A missing
-        # sentence-transformers package, corrupt cache, or model-load
-        # RuntimeError would otherwise escape this except block as an
-        # unhandled traceback exiting 1 instead of this script's documented
-        # exit 3 (a Codex review finding) -- catch the same raw exception
-        # types _cached_embedding itself catches internally.
+        settings = EmbeddingSettings.from_config(cfg, config_path_str)
+        dim = int(settings.dim or 384)
+        chunks, metadata = _build_chunks(cfg, config_path_str, settings)
+        if not chunks:
+            print("No corpus chunks found -- check config.yaml's corpus.path", file=sys.stderr)
+            return 3
+        print(f"Corpus: {len(chunks)} chunks", file=sys.stderr)
+        embeddings = get_embeddings_batch(chunks, settings)
+    except (ImportError, OSError, RuntimeError, ValueError, yaml.YAMLError, RAGError) as exc:
+        # Batch encoding and tokenization propagate model failures directly.
         print(f"Environment/config error: {exc}", file=sys.stderr)
         return 3
     ids = [f"chunk_{i}" for i in range(len(chunks))]
@@ -212,7 +198,7 @@ def main(argv: list[str] | None = None) -> int:
         }
         t0 = time.monotonic()
         writer = get_vector_writer(chroma_cfg)
-        writer.reset(embedding_fingerprint(cfg.get("models", {}).get("embeddings", {})))
+        writer.reset(settings.fingerprint())
         # Slice writes by indexing.batch_size, mirroring retrieval/indexer.py's
         # own build_index() loop -- a single unbatched writer.add() call would
         # reject any corpus larger than chromadb's per-call cap (5,461 records
@@ -237,7 +223,7 @@ def main(argv: list[str] | None = None) -> int:
         chroma_results = {}
         chroma_query_times = []
         for probe in PROBES:
-            q_emb = get_embedding(probe, config_path_str)
+            q_emb = get_embedding(probe, settings)
             t0 = time.monotonic()
             hits = chroma_reader.query(q_emb, args.k)
             chroma_query_times.append(time.monotonic() - t0)
@@ -256,7 +242,7 @@ def main(argv: list[str] | None = None) -> int:
         sqlite_vec_results = {}
         sqlite_vec_query_times = []
         for probe in PROBES:
-            q_emb = get_embedding(probe, config_path_str)
+            q_emb = get_embedding(probe, settings)
             t0 = time.monotonic()
             hits = svwriter.query(q_emb, args.k)
             sqlite_vec_query_times.append(time.monotonic() - t0)

@@ -34,7 +34,7 @@ import yaml  # noqa: E402
 from utils.errors import CorpusEmptyError  # noqa: E402
 from utils.sanitizer import sanitize_chunk  # noqa: E402
 
-from .embeddings import embedding_fingerprint, get_embeddings_batch, get_token_counter  # noqa: E402
+from .embeddings import EmbeddingSettings, get_embeddings_batch, get_token_counter  # noqa: E402
 from .stemmer import tokenize_and_stem  # noqa: E402
 from .vector_store import discard_unpublished, get_vector_writer, register_generation, vector_backend  # noqa: E402
 
@@ -212,7 +212,7 @@ def chunk_document_by_tokens(
     return chunks
 
 
-def make_chunker(cfg: dict, config_path: str) -> Callable[[str], list[str]]:
+def make_chunker(cfg: dict, config_path: str | EmbeddingSettings) -> Callable[[str], list[str]]:
     """Return the chunk function ``indexing.chunk_unit`` selects.
 
     ``words`` (the default when the key is absent) keeps the historical
@@ -319,7 +319,8 @@ def _build_locked(cfg: dict, config_path_str: str, lock: sqlite3.Connection) -> 
     logger.info("Loading corpus from %s", corpus_path)
     docs = load_corpus(corpus_path, extensions, cfg["corpus"].get("max_file_bytes", 10 * 1024 * 1024))
     logger.info("Loaded %d documents", len(docs))
-    split_document = make_chunker(cfg, config_path_str)
+    embeddings = EmbeddingSettings.from_config(cfg, config_path_str)
+    split_document = make_chunker(cfg, embeddings)
 
     all_chunks = []
     all_metadata = []
@@ -372,7 +373,7 @@ def _build_locked(cfg: dict, config_path_str: str, lock: sqlite3.Connection) -> 
     # across backends, so RRF order and the min_score gate are unaffected (PR #99
     # #1/#6); only where the vectors live changes.
     backend = vector_backend(cfg)
-    fingerprint = embedding_fingerprint(cfg.get("models", {}).get("embeddings", {}))
+    fingerprint = embeddings.fingerprint()
     with closing(get_vector_writer(cfg)) as writer:
         writer.reset(fingerprint)
         generation = writer.generation
@@ -383,7 +384,7 @@ def _build_locked(cfg: dict, config_path_str: str, lock: sqlite3.Connection) -> 
                 batch_end = min(batch_start + batch_size, len(all_chunks))
                 batch_chunks = all_chunks[batch_start:batch_end]
                 batch_meta = all_metadata[batch_start:batch_end]
-                batch_embeddings = get_embeddings_batch(batch_chunks, config_path_str)
+                batch_embeddings = get_embeddings_batch(batch_chunks, embeddings)
                 batch_ids = [f"chunk_{batch_start + i}" for i in range(len(batch_chunks))]
                 writer.add(batch_ids, batch_chunks, batch_embeddings, batch_meta)
                 logger.info("Indexed %d/%d chunks", batch_end, len(all_chunks))
