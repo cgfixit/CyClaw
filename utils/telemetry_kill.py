@@ -45,8 +45,8 @@ here -- that reintroduces the first-run breakage this split was written to
 avoid.
 
 ``HF_HUB_DISABLE_TELEMETRY`` / ``DO_NOT_TRACK`` are different from the pair
-above and ARE included below, unconditionally. Verified 2026-07-29 by reading
-huggingface_hub's own ``utils/_telemetry.py``: ``send_telemetry()`` only queues
+above and ARE included below, unconditionally. Verified 2026-12-31 by reading
+huggingface_hub 2.8.0's own ``utils/_telemetry.py``: ``send_telemetry()`` only queues
 a background HEAD request to ``{ENDPOINT}/api/telemetry/{topic}`` reporting
 library/version metadata -- a separate code path from any file download or
 cache lookup. ``HF_HUB_DISABLE_TELEMETRY=1`` is checked directly in that
@@ -54,7 +54,7 @@ function and suppresses only that ping; it does not touch
 ``is_offline_mode()``, so it carries none of ``HF_HUB_OFFLINE``'s first-run
 bootstrap risk and is safe to set for every process from the start.
 ``DO_NOT_TRACK=1`` is confirmed (NVIDIA's own NeMo Guardrails docs) to be an
-equivalent opt-out for that library specifically. Verified 2026-08-02 that
+equivalent opt-out for that library specifically. Verified 2026-12-31 that
 huggingface_hub honors it too, resolving the "sources disagree" note this
 paragraph used to carry: ``constants.py`` computes
 ``HF_HUB_DISABLE_TELEMETRY`` as the OR of three env vars --
@@ -88,11 +88,11 @@ from pathlib import Path
 # second, out-of-process copy of the same name -> value contract.
 TELEMETRY_KILL: dict[str, str] = {
     # The four names below are ONE switch with a namespace precedence order,
-    # not four mechanisms. Verified 2026-08-15 against the installed
-    # langsmith 0.10.15 (which langchain-core 1.5.0's _tracing_v2_is_enabled
-    # now fully delegates to, tracers/context.py:132-135): tracing_is_enabled()
-    # calls get_env_var("TRACING_V2", default=get_env_var("TRACING")) at
-    # utils.py:141, and get_env_var (utils.py:418-442) tries the LANGSMITH_
+    # not four mechanisms. Verified 2026-12-31 against the installed
+    # langsmith 0.18.0 (which langchain-core 1.9.5's _tracing_v2_is_enabled
+    # fully delegates to, tracers/context.py): tracing_is_enabled() calls
+    # get_env_var("TRACING_V2", default=get_env_var("TRACING")), and
+    # get_env_var (both in langsmith/utils.py) tries the LANGSMITH_
     # prefix before LANGCHAIN_ and skips only EMPTY values -- so the live
     # precedence is LANGSMITH_TRACING_V2 > LANGCHAIN_TRACING_V2 >
     # LANGSMITH_TRACING > LANGCHAIN_TRACING, the value must be exactly "true"
@@ -149,8 +149,8 @@ TELEMETRY_KILL: dict[str, str] = {
     # https://github.com/microsoft/onnxruntime/releases/tag/v1.29.0.
     "ORT_DISABLE_TELEMETRY": "1",
     # INERT LEGACY MARKER -- not protection. This name is NOT read by
-    # onnxruntime at all (verified 2026-07-29 by grepping the installed
-    # 1.28.0 package: zero references; re-checked against Privacy.md
+    # onnxruntime at all (verified 2026-12-31 by grepping the installed
+    # 1.32.0 package: zero references; re-checked against Privacy.md
     # 2026-08-27 -- the documented env control is ORT_DISABLE_TELEMETRY
     # above). Retained solely for parity with the reference
     # docs/security-philosophy/cyclaw_telemetry_kill.env, which has shipped
@@ -188,7 +188,7 @@ TELEMETRY_KILL: dict[str, str] = {
     # it is anything else (chromadb/telemetry/opentelemetry/__init__.py).
     # Blanking the endpoint/service name alone does NOT stop that construction,
     # and note that Settings(anonymized_telemetry=False) governs the separate
-    # PostHog product-telemetry path, not this one. Verified 2026-07-29 against
+    # PostHog product-telemetry path, not this one. Verified 2026-12-31 against
     # chromadb 1.5.9: with granularity left unset and an ambient
     # CHROMA_OTEL_GRANULARITY=all, the OTLP exporter IS constructed and only
     # OTEL_SDK_DISABLED downgrades the tracer to a NoOp; pinning granularity to
