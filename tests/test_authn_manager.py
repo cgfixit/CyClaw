@@ -10,6 +10,7 @@ would catch.
 from __future__ import annotations
 
 import importlib
+import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -327,6 +328,22 @@ class TestAccounts:
         token = manager.create_device_token("alice", "laptop")
         manager.set_password("alice", "a completely different password")
         assert manager.verify_device_token(token) == "alice"
+
+
+class TestFailedWrite:
+    def test_failed_delete_is_not_committed_by_the_next_call(self, fast_manager):
+        """A delete that raised part-way used to stay open on the shared connection,
+        so the next unrelated call committed half of it: account gone, sessions never revoked."""
+        fast_manager.create_user("keep", _GOOD_PASSWORD, role="admin")
+        fast_manager.create_user("victim", _GOOD_PASSWORD)
+        fast_manager.login("victim", _GOOD_PASSWORD)
+        fast_manager.conn.execute(
+            "CREATE TRIGGER fail_revoke BEFORE UPDATE ON sessions BEGIN SELECT RAISE(ABORT, 'disk'); END"
+        )
+        with pytest.raises(sqlite3.IntegrityError, match="disk"):
+            fast_manager.delete_user("victim")
+        fast_manager.get_user("keep")
+        assert fast_manager.get_user("victim") is not None
 
 
 class TestLogin:

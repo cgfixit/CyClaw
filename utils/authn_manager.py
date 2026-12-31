@@ -17,9 +17,12 @@ import logging
 import sqlite3
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from utils import authn, authn_store
 from utils.errors import (
@@ -131,7 +134,7 @@ class AuthManager:
         self.idle_timeout_sec = session_cfg.get("idle_timeout_sec", _DEFAULT_IDLE_TIMEOUT_SEC)
         self.absolute_timeout_sec = session_cfg.get("absolute_timeout_sec", _DEFAULT_ABSOLUTE_TIMEOUT_SEC)
         self._lock = threading.Lock()
-        self.conn, self._ph, self.backend = authn_store.connect(self.db_path, auth_cfg)
+        self.conn, self._ph, self.backend = self._connect()
         self._prepare_sql()
         try:
             self._ensure_schema()
@@ -144,6 +147,31 @@ class AuthManager:
         # username-existence timing oracle. Paying it here keeps the login
         # path's timing identical to the old import-time constant.
         _dummy_record()
+
+    def _connect(self) -> tuple[Any, str, str]:
+        return authn_store.connect(self.db_path, self.cfg.get("auth", {}) or {})
+
+    @contextmanager
+    def _txn(self) -> Iterator[None]:
+        """Hold the lock on a usable connection; roll back whatever the body leaves open on error.
+
+        self.conn is shared for the process lifetime. On Postgres one failed
+        statement (a statement_timeout, say) otherwise aborts its transaction for
+        good, and every later login, session and token check raises
+        InFailedSqlTransaction until a restart. A connection the server dropped is
+        reopened by the next call, as utils/ratelimit.py's _pg_connection does.
+        The body still commits for itself: a rejected login commits its failure
+        count before it raises.
+        """
+        with self._lock:
+            if self.backend == "postgres" and self.conn.closed:
+                self.conn, _, _ = self._connect()
+            try:
+                yield
+            except BaseException:
+                with suppress(Exception):
+                    self.conn.rollback()
+                raise
 
     def _prepare_sql(self) -> None:
         # Parameterized SQL templates, built once per backend. `ph` is always
@@ -339,7 +367,7 @@ class AuthManager:
         account whose password field is locked. No fixed default credential
         ever ships, and no credential ever reaches an output channel.
         """
-        with self._lock:
+        with self._txn():
             row = self.conn.execute(self._sql_count_users).fetchone()
             if row and int(row["n"]) > 0:
                 self._end_read_txn()
@@ -370,7 +398,7 @@ class AuthManager:
         canonical_role = authn.validate_role(role)
         record = authn.hash_password(password)  # raises PasswordPolicyError if invalid
         now = self._now()
-        with self._lock:
+        with self._txn():
             existing = self.conn.execute(self._sql_get_user, (canonical,)).fetchone()
             if existing is not None:
                 self._end_read_txn()
@@ -415,7 +443,7 @@ class AuthManager:
 
     def get_user(self, username: str) -> UserSummary | None:
         canonical = username.strip().lower() if isinstance(username, str) else ""
-        with self._lock:
+        with self._txn():
             row = self.conn.execute(self._sql_get_user, (canonical,)).fetchone()
             self._end_read_txn()
         if row is None:
@@ -423,13 +451,13 @@ class AuthManager:
         return self._summary_from_row(row)
 
     def list_users(self) -> list[UserSummary]:
-        with self._lock:
+        with self._txn():
             rows = self.conn.execute(self._sql_list_users).fetchall()
             self._end_read_txn()
         return [self._summary_from_row(r) for r in rows]
 
     def count_enabled_admins(self) -> int:
-        with self._lock:
+        with self._txn():
             row = self.conn.execute(self._sql_count_enabled_admins).fetchone()
             self._end_read_txn()
         return int(row["n"]) if row else 0
@@ -463,7 +491,7 @@ class AuthManager:
     def set_role(self, username: str, role: str) -> None:
         canonical = username.strip().lower() if isinstance(username, str) else ""
         canonical_role = authn.validate_role(role)
-        with self._lock:
+        with self._txn():
             self._lock_enabled_admins_locked()
             cur = self.conn.execute(self._sql_set_role, (canonical_role, canonical, canonical_role))
             if not cur.rowcount:
@@ -472,7 +500,7 @@ class AuthManager:
 
     def delete_user(self, username: str) -> None:
         canonical = username.strip().lower() if isinstance(username, str) else ""
-        with self._lock:
+        with self._txn():
             self._lock_enabled_admins_locked()
             cur = self.conn.execute(self._sql_delete_user, (canonical,))
             if not cur.rowcount:
@@ -483,7 +511,7 @@ class AuthManager:
 
     def _set_disabled(self, username: str, disabled: bool) -> None:
         canonical = username.strip().lower() if isinstance(username, str) else ""
-        with self._lock:
+        with self._txn():
             if disabled:
                 self._lock_enabled_admins_locked()
                 cur = self.conn.execute(self._sql_disable_user, (canonical,))
@@ -529,7 +557,7 @@ class AuthManager:
     def set_password(self, username: str, password: str) -> None:
         canonical = username.strip().lower() if isinstance(username, str) else ""
         record = authn.hash_password(password)  # raises PasswordPolicyError if invalid
-        with self._lock:
+        with self._txn():
             cur = self.conn.execute(self._sql_set_password, (record, canonical))
             if cur.rowcount:
                 # A password change is a strong signal to force
@@ -559,7 +587,7 @@ class AuthManager:
 
     def needs_password_setup(self) -> bool:
         """True when the bootstrap admin still has the unusable pending hash."""
-        with self._lock:
+        with self._txn():
             row = self.conn.execute(self._sql_get_user, (BOOTSTRAP_USERNAME,)).fetchone()
             self._end_read_txn()
         if row is None:
@@ -574,7 +602,7 @@ class AuthManager:
         """
         record = authn.hash_password(password)
         now = self._now()
-        with self._lock:
+        with self._txn():
             row = self.conn.execute(self._sql_get_user, (BOOTSTRAP_USERNAME,)).fetchone()
             if row is None or not authn.is_pending_password_record(str(row["password_hash"])):
                 self._end_read_txn()
@@ -621,7 +649,7 @@ class AuthManager:
         )
 
     def _credential_snapshot(self, canonical: str) -> dict | None:
-        with self._lock:
+        with self._txn():
             row = self.conn.execute(self._sql_get_user, (canonical,)).fetchone()
             self._end_read_txn()
         return dict(row) if row is not None else None
@@ -647,7 +675,7 @@ class AuthManager:
         if blocked:
             raise AuthLoginFailed()
         replacement = authn.hash_password(password) if ok and needs_rehash else None
-        with self._lock:
+        with self._txn():
             try:
                 row = self._credential_for_update_locked(canonical)
                 if (row is None or row["disabled"]
@@ -687,7 +715,7 @@ class AuthManager:
         if blocked:
             raise AuthLoginFailed()
         replacement = authn.hash_password(new_password) if ok else None
-        with self._lock:
+        with self._txn():
             try:
                 row = self._credential_for_update_locked(canonical)
                 if (row is None or row["disabled"]
@@ -726,7 +754,7 @@ class AuthManager:
         # validate_session/logout, which hash it again themselves.
         session_id_hash = authn.hash_token(session_id)
         now = self._now()
-        with self._lock:
+        with self._txn():
             row = self.conn.execute(self._sql_get_session, (session_id_hash,)).fetchone()
             if row is None or row["revoked"]:
                 self._end_read_txn()
@@ -763,7 +791,7 @@ class AuthManager:
         session_id_hash = authn.hash_token(session_id)
         now = self._now()
         new_csrf = authn.new_csrf_token()
-        with self._lock:
+        with self._txn():
             row = self.conn.execute(self._sql_get_session, (session_id_hash,)).fetchone()
             if row is None or row["revoked"]:
                 self._end_read_txn()
@@ -783,7 +811,7 @@ class AuthManager:
         (not an error -- logging out twice, or after expiry, is not a fault)."""
         if not isinstance(session_id, str) or not session_id:
             return False
-        with self._lock:
+        with self._txn():
             cur = self.conn.execute(self._sql_revoke_session, (authn.hash_token(session_id),))
             self.conn.commit()
             return bool(cur.rowcount)
@@ -795,7 +823,7 @@ class AuthManager:
         plaintext token exactly once; only its SHA-256 hash is stored."""
         canonical = username.strip().lower() if isinstance(username, str) else ""
         label = (label or "").strip() or "unlabeled"
-        with self._lock:
+        with self._txn():
             row = self.conn.execute(self._sql_get_user, (canonical,)).fetchone()
             if row is None:
                 self._end_read_txn()
@@ -838,7 +866,7 @@ class AuthManager:
             return None
         token_hash = authn.hash_token(token)
         now = self._now()
-        with self._lock:
+        with self._txn():
             row = self.conn.execute(self._sql_get_token, (token_hash,)).fetchone()
             if row is None or row["revoked"]:
                 self._end_read_txn()
@@ -849,7 +877,7 @@ class AuthManager:
 
     def list_device_tokens(self, username: str) -> list[DeviceTokenSummary]:
         canonical = username.strip().lower() if isinstance(username, str) else ""
-        with self._lock:
+        with self._txn():
             rows = self.conn.execute(self._sql_list_tokens, (canonical,)).fetchall()
             self._end_read_txn()
         return [
@@ -862,7 +890,7 @@ class AuthManager:
 
     def revoke_device_token(self, username: str, label: str) -> bool:
         canonical = username.strip().lower() if isinstance(username, str) else ""
-        with self._lock:
+        with self._txn():
             cur = self.conn.execute(self._sql_revoke_token, (canonical, label))
             self.conn.commit()
             return bool(cur.rowcount)

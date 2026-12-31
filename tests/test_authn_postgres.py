@@ -14,8 +14,8 @@ are forbidden in inline configuration, including credentials supplied by CI.
 
 ``psycopg`` is imported only inside fixtures/tests so collection stays clean
 when the driver is absent. Cleanup uses a *separate autocommit* connection:
-``authn_store.connect`` opens with ``autocommit=False`` and AuthManager does
-not always roll back.
+``authn_store.connect`` opens with ``autocommit=False``, so a lock the test's
+own connection holds would block a DROP on it.
 
 Issue #997 (concurrent last-admin on READ COMMITTED) lives in this file:
 ``test_pg_last_admin_guard_holds_under_concurrent_demotes``.
@@ -36,6 +36,7 @@ from utils.authn_store import (
     ensure_users_role_column,
     users_column_names,
 )
+from utils.errors import AuthLoginFailed
 
 _GOOD = "correct horse battery staple"
 
@@ -325,3 +326,44 @@ def test_pg_last_admin_guard_holds_under_concurrent_demotes(clean_auth_db, tmp_p
     finally:
         mgr_a.close()
         mgr_b.close()
+
+
+def test_pg_login_survives_a_failed_statement(clean_auth_db, tmp_path):
+    """One statement_timeout used to abort the shared transaction for good, so every
+    later login raised InFailedSqlTransaction until a restart."""
+    import psycopg
+
+    from utils.personality_db import _harden_pg_conninfo
+
+    mgr = AuthManager(_auth_cfg(tmp_path))
+    try:
+        mgr.create_user("alice", _GOOD, role="admin")
+        mgr.conn.execute("SET statement_timeout = '200ms'")
+        mgr.conn.commit()
+        with psycopg.connect(_harden_pg_conninfo(DSN)) as blocker:
+            blocker.execute("SELECT 1 FROM users WHERE username = 'alice' FOR UPDATE")
+            with pytest.raises(psycopg.errors.QueryCanceled):
+                mgr.set_password("alice", _GOOD)
+        assert mgr.login("alice", _GOOD).username == "alice"
+    finally:
+        mgr.close()
+
+
+def test_pg_login_reconnects_after_the_server_drops_it(clean_auth_db, tmp_path):
+    """The call that finds the connection dead fails; the next one reopens it."""
+    import psycopg
+
+    from utils.personality_db import _harden_pg_conninfo
+
+    mgr = AuthManager(_auth_cfg(tmp_path))
+    try:
+        mgr.create_user("alice", _GOOD, role="admin")
+        with psycopg.connect(_harden_pg_conninfo(DSN), autocommit=True) as admin:
+            admin.execute("SELECT pg_terminate_backend(%s, 5000)", (mgr.conn.info.backend_pid,))
+        with pytest.raises(psycopg.OperationalError):
+            mgr.login("alice", _GOOD)
+        assert mgr.login("alice", _GOOD).username == "alice"
+        with pytest.raises(AuthLoginFailed):
+            mgr.login("alice", "wrong horse battery staple")
+    finally:
+        mgr.close()
