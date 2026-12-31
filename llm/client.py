@@ -725,9 +725,21 @@ class LocalLLMClient:
         # without this lock a reader could observe a torn combination (e.g. the
         # new backend's base_url paired with the old backend's api_key).
         self._backend_lock = threading.Lock()
+        # Per thread: a concurrent request can swap self.model mid-answer, so
+        # reading it afterwards could name a backend this request never used.
+        self._answering = threading.local()
 
     def close(self) -> None:
         self._client.close()
+
+    def pop_failover_backend(self) -> tuple[str, str] | None:
+        """(model, provider) of the fallback this thread's last generate() used, else None.
+
+        Clears it, so a later answer that never reached a backend cannot inherit it.
+        """
+        used = getattr(self._answering, "failover", None)
+        self._answering.failover = None
+        return used
 
     def _readopt_backend_if_stale(self) -> None:
         """Adopt a backend that came up after this client was constructed.
@@ -796,6 +808,7 @@ class LocalLLMClient:
                 base_url, model, api_key = self.base_url, self.model, self.api_key
                 effort = self.reasoning_effort
                 attempted_base_url = base_url
+                self._answering.failover = (model, self.provider) if self.backend_source == "fallback" else None
             headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
             payload: dict[str, object] = {
                 "model": model,

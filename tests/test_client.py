@@ -1515,6 +1515,26 @@ class TestResolveLocalBackend:
         assert resolved.model == "local-gguf-model"
         assert "1234" in resolved.base_url
 
+    def test_generate_reports_the_fallback_that_answered_once(self, monkeypatch):
+        monkeypatch.setattr("llm.client._probe_openai_models", lambda base_url, **kw: "1234" in base_url)
+        monkeypatch.setattr("utils.logger.audit_log", lambda *a, **k: None)
+        client = LocalLLMClient(cfg={"models": {"local_llm": {
+            "provider": "ollama", "base_url": "http://127.0.0.1:11434/v1", "model": "primary-model",  # DevSkim: ignore DS162092
+            "max_tokens": 8, "temperature": 0, "timeout_sec": 5,
+            "fallback": {"enabled": True, "provider": "lmstudio", "model": "fallback-model",
+                         "base_url": "http://127.0.0.1:1234/v1"},  # DevSkim: ignore DS162092
+        }}})
+        client._client = httpx.Client(transport=httpx.MockTransport(
+            lambda req: httpx.Response(200, json={"choices": [{"message": {"content": "hi"}}]})
+        ))
+        client.generate("q")
+        # The primary coming back for another request must not rename this answer.
+        client.model, client.provider, client.backend_source = "primary-model", "ollama", "primary"
+        assert client.pop_failover_backend() == ("fallback-model", "lmstudio")
+        assert client.pop_failover_backend() is None
+        client.generate("q")
+        assert client.pop_failover_backend() is None
+
     def test_fallback_keeps_primary_when_probe_ok(self, monkeypatch):
         monkeypatch.setattr("llm.client._probe_openai_models", lambda *a, **k: True)
         llm_cfg = {

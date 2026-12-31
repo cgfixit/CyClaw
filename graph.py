@@ -118,6 +118,9 @@ class GraphState(TypedDict, total=False):
     # Vendor-resolved model id echoed in an external provider's response, when
     # it sent one; can differ from the configured tag behind an unpinned alias.
     served_model: str
+    # Set only when models.local_llm.fallback answered instead of the primary.
+    failover_model: str
+    failover_provider: str
     answer_sources: list[RetrievedDoc]
 
     # Guardrail outcomes, only set when a guard is configured: the offline
@@ -634,6 +637,7 @@ Answer based STRICTLY on the retrieved context above. If the context is insuffic
         "answer_model": "local",
         "answer_sources": included_docs,
     }
+    _record_failover(out, llm)
     _record_guard_block(out, block)
     # Surface a generation failure to the audit node + HTTP response, matching
     # retrieve_node's "{code}: {message}" convention. Only set on failure so a
@@ -642,6 +646,14 @@ Answer based STRICTLY on the retrieved context above. If the context is insuffic
     if error is not None:
         out["error"] = error
     return out
+
+def _record_failover(out: dict[str, Any], llm: object) -> None:
+    """Name the local fallback on a node's output when it served the call."""
+    pop = getattr(llm, "pop_failover_backend", None)
+    used = pop() if callable(pop) else None
+    if isinstance(used, tuple):
+        out["failover_model"], out["failover_provider"] = used
+
 
 def user_gate_node(state: GraphState, cfg: dict) -> dict:
     """Node 4: User confirmation gate for Grok fallback.
@@ -936,6 +948,7 @@ Provide the best general answer you can. Clearly note that your local knowledge 
         "answer_model": "offline-best-effort",
         "answer_sources": included_docs,
     }
+    _record_failover(out, llm)
     _record_guard_block(out, block)
     # Only set on failure so a successful best-effort answer does not overwrite an
     # upstream error already in state (e.g. a retrieve_node RAG_ERROR that routed
@@ -944,7 +957,7 @@ Provide the best general answer you can. Clearly note that your local knowledge 
         out["error"] = error
     return out
 
-def _llm_identity(answer_model: str, cfg: dict) -> dict:
+def _llm_identity(answer_model: str, cfg: dict, failover_model: str | None = None) -> dict:
     """Map the answering node's role to a concrete model identity for the audit.
 
     Returns two additive fields, never replacing ``model_used``:
@@ -960,13 +973,16 @@ def _llm_identity(answer_model: str, cfg: dict) -> dict:
     call the local LLM (graph.py's ``_generate_or_error``), it just answers on
     partial or absent context. Labelling it separately from ``local`` keeps
     "answered from the corpus" distinguishable from "answered anyway".
+
+    ``failover_model`` replaces the local tag when models.local_llm.fallback
+    served the call; it never affects a non-local role.
     """
     models = cfg.get("models", {}) or {}
 
     def _tag(section: str) -> str:
         return str((models.get(section, {}) or {}).get("model", "") or "") or "unknown"
 
-    local_tag = _tag("local_llm")
+    local_tag = failover_model or _tag("local_llm")
     if answer_model == "local":
         return {"llm": f"RAG local: {local_tag}", "llm_model": local_tag}
     if answer_model == "offline-best-effort":
@@ -1010,7 +1026,7 @@ def audit_logger_node(state: GraphState, cfg: dict,
         "model_used": state.get("answer_model", "unknown"),
         # Preserve model_used's role vocabulary for metrics.py; llm_model and
         # llm add the configured model tag and display label without changing it.
-        **_llm_identity(state.get("answer_model", ""), cfg),
+        **_llm_identity(state.get("answer_model", ""), cfg, state.get("failover_model")),
         "hit_count": len(state.get("retrieved_docs", [])),
         "guardrail_blocked": state.get("guardrail_blocked", False),
         "guardrail_rails": state.get("guardrail_rails", []),
@@ -1046,6 +1062,9 @@ def audit_logger_node(state: GraphState, cfg: dict,
     served_model = state.get("served_model")
     if isinstance(served_model, str) and served_model:
         event["served_model"] = served_model
+    # Absent unless local failover ran: consumers default to the configured provider.
+    if state.get("failover_provider"):
+        event["llm_provider"] = state["failover_provider"]
     # Only when an enabled pre-action hook decided: the code says why it
     # allowed or denied (hook_denied vs hook_timeout vs ...), which
     # pre_action_hook_denied alone cannot, and cyclaw-metrics counts it.

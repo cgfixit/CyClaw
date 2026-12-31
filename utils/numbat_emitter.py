@@ -1287,7 +1287,9 @@ def project_audit_record(
         model_provider = None
         if isinstance(role, str) and role:
             model_provider = _AUDIT_MODEL_PROVIDERS.get(
-                role, (cfg or {}).get("models", {}).get("local_llm", {}).get("provider", "ollama"),
+                role,
+                record.get("llm_provider")
+                or (cfg or {}).get("models", {}).get("local_llm", {}).get("provider", "ollama"),
             )
         # The model that produced this record: the vendor-resolved
         # served_model when a Grok/Claude call reported one (graph.py records

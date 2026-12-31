@@ -359,6 +359,15 @@ def test_rag_query_preview_fits_the_schema_and_keeps_the_join_key(proj_cfg) -> N
     assert "sources" not in preview
 
 
+def test_projected_provider_follows_local_failover(proj_cfg) -> None:
+    cfg, _, out = proj_cfg
+    audit_log({"event": "rag_query", "query": "q", "model_used": "local",
+               "llm_model": "fallback-model", "llm_provider": "lmstudio"}, cfg=cfg)
+    close_audit_handles()
+    (record,) = _lines(out)
+    assert (record["model"], record["model_provider"]) == ("fallback-model", "lmstudio")
+
+
 def test_projected_model_is_the_one_that_answered(proj_cfg) -> None:
     """graph.py records the vendor-resolved served_model next to the configured
     llm_model on Grok/Claude answers. The event's model names what actually

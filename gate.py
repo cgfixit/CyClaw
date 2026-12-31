@@ -1152,12 +1152,15 @@ async def query_endpoint(request: Request, req: QueryRequest):
                 # By role, so answers no model produced (hook-denied,
                 # guardrail-blocked, the user-gate pause) carry "" rather
                 # than the "ollama" a prefix check used to give them.
-                model_provider=model_provider_for_role(result.get("answer_model"), cfg),
+                model_provider=model_provider_for_role(
+                    result.get("answer_model"), cfg, result.get("failover_provider")
+                ),
                 source_hashes=[
                     hash_query(f"{s.get('source', '')}:{s.get('chunk_id', -1)}")
                     for s in sources
                 ],
-                llm_model=served_model or _llm_identity(result.get("answer_model", ""), cfg).get("llm_model"),
+                llm_model=served_model
+                or _llm_identity(result.get("answer_model", ""), cfg, result.get("failover_model")).get("llm_model"),
                 cfg=cfg,
             )
     except Exception as exc:
@@ -1174,7 +1177,7 @@ async def query_endpoint(request: Request, req: QueryRequest):
     # about which model answered. answer_model is empty on the pause path, and
     # _llm_identity("") resolves to llm_model=None there -- correct, since no
     # model has run yet.
-    llm_model = _llm_identity(answer_model, cfg).get("llm_model")
+    llm_model = _llm_identity(answer_model, cfg, result.get("failover_model")).get("llm_model")
 
     # needs_user_confirm stays True in the final graph state even after a
     # confirmed query gets answered by a fallback node (it's set once by
@@ -1194,7 +1197,8 @@ async def query_endpoint(request: Request, req: QueryRequest):
         # The model that WOULD answer if the user stays offline -- resolved
         # regardless of the pause's own (empty) answer_model, since nothing has
         # run yet at this point.
-        offline_tag = _llm_identity("offline-best-effort", cfg).get("llm_model") or "the local model"
+        current = local_llm.model if getattr(local_llm, "backend_source", None) == "fallback" else None
+        offline_tag = _llm_identity("offline-best-effort", cfg, current).get("llm_model") or "the local model"
         choices = _confirm_choices(providers, offline_tag)
         if retrieval_error:
             confirm_message = (
