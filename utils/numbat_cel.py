@@ -39,7 +39,9 @@ _ROLE_PROVIDERS = {"grok": "xai", "claude": "anthropic"}
 _LOCAL_ROLES = frozenset({"local", "offline-best-effort"})
 
 
-def model_provider_for_role(answer_model: str | None, cfg: dict[str, Any] | None = None) -> str:
+def model_provider_for_role(
+    answer_model: str | None, cfg: dict[str, Any] | None = None, failover_provider: str | None = None
+) -> str:
     """Map an answer_model role to the provider that produced the answer.
 
     Returns ``""`` for roles where no model ran ("hook-denied",
@@ -52,6 +54,8 @@ def model_provider_for_role(answer_model: str | None, cfg: dict[str, Any] | None
     if role in _ROLE_PROVIDERS:
         return _ROLE_PROVIDERS[role]
     if role in _LOCAL_ROLES:
+        if failover_provider:
+            return failover_provider
         models = cfg.get("models") if isinstance(cfg, dict) else None
         local = models.get("local_llm") if isinstance(models, dict) else None
         provider = local.get("provider") if isinstance(local, dict) else None

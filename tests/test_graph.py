@@ -553,6 +553,19 @@ class TestAuditLogging:
         event = graph.invoke({"query": "Veeam immutability"})["audit_event"]
         assert event["llm_model"] == "some-other-model:9b"
 
+    @pytest.mark.parametrize("hits", [MOCK_HIGH_SCORE_RESULTS, MOCK_LOW_SCORE_RESULTS])
+    def test_audit_names_the_local_fallback_that_answered(self, tmp_path, hits):
+        """With models.local_llm.fallback serving, the primary's tag is the wrong model."""
+        cfg = _make_cfg(tmp_path)
+        llm = MockLocalLLM()
+        llm.pop_failover_backend = lambda: ("fallback-model", "lmstudio")
+        graph = build_graph(retriever=MockRetriever(hits), llm=llm, grok=None, cfg=cfg)
+        result = graph.invoke({"query": "Veeam immutability", "user_confirmed_online": False})
+        event = result["audit_event"]
+        assert event["llm_model"] == result["failover_model"] == "fallback-model"
+        assert event["llm"].endswith("local: fallback-model")
+        assert event["llm_provider"] == "lmstudio"
+
     def test_audit_marks_offline_best_effort_as_local_not_none(self, tmp_path):
         """offline_best_effort DOES call the local LLM (just on partial or no
         context), so it reports a model -- but a distinguishable label."""

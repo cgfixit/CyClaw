@@ -429,6 +429,20 @@ class TestCelMonitorRequestPath:
         assert resp.status_code == 200
         assert mock_monitor.call_args.kwargs["llm_model"] == expected_model
 
+    def test_response_and_monitor_name_the_local_fallback(self, client):
+        import gate
+
+        test_client, mock_graph = client
+        mock_graph.invoke.return_value = {
+            **mock_graph.invoke.return_value, "failover_model": "fallback-model", "failover_provider": "lmstudio",
+        }
+        gate.cfg["numbat"] = {"cel": {"enabled": True}}
+        with patch("gate.monitor_request") as mock_monitor:
+            resp = test_client.post("/query", json={"query": "What is Veeam immutability?"})
+        assert resp.json()["llm_model"] == "fallback-model"
+        assert mock_monitor.call_args.kwargs["llm_model"] == "fallback-model"
+        assert mock_monitor.call_args.kwargs["model_provider"] == "lmstudio"
+
     @pytest.mark.parametrize(
         ("answer_model", "expected_provider"),
         [("hook-denied", ""), ("guardrail-blocked", ""), ("", ""), ("grok", "xai"), ("claude", "anthropic")],
