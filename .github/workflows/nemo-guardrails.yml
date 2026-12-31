@@ -1,8 +1,8 @@
-# Real NeMo 0.24 and Numbat gateway acceptance (issues #1134 and #1486).
+# Real NeMo and Numbat gateway acceptance (issues #1134 and #1486).
 # Isolated from ci.yml so later engine-hygiene PRs do not restack this file.
 # Default pytest on the main test job must keep skipping these tests.
 
-name: NeMo Guardrails runtime (0.24)
+name: NeMo Guardrails runtime
 
 on:
   push:
@@ -12,7 +12,7 @@ on:
       - ".claude/**"
   pull_request:
     # No base-branch filter: stacked PRs (e.g. #1137 onto P1) must still get
-    # the 0.24 construct proof. Filtering to main-only skipped those PRs.
+    # the construct proof. Filtering to main-only skipped those PRs.
     paths-ignore:
       - "docs/**"
       - ".claude/**"

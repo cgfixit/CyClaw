@@ -9,11 +9,11 @@ separately govern merge blocking. Preserve required job names.
 
 | File | What it checks | When it runs |
 | --- | --- | --- |
-| [ci.yml](ci.yml) | Python 3.12 tests and coverage on Ubuntu 26.04 (`ubuntu-latest`, #1811), Ubuntu 22.04, Windows and Apple Silicon macOS. Also checks workflow security, invariants, dotenv, docs, lock readiness, wheels, Docker, retrieval, mock-model HTTP and Postgres. Skill smoke checks are advisory. | Main pushes and PRs. Dependency review runs on PRs. |
+| [ci.yml](ci.yml) | Python 3.12 tests and coverage on Ubuntu 26.04 (`ubuntu-latest`, #1811), Ubuntu 22.04, Windows and Apple Silicon macOS. Also checks workflow security, invariants, dotenv, docs, lock readiness, wheels, Docker, the Windows installer, retrieval, mock-model HTTP and Postgres. Skill smoke checks are advisory. | Main pushes and PRs. Dependency review runs on PRs. |
 | [dependabot-preflight.yml](dependabot-preflight.yml) | Identifies stale, manifest-only pip proposals. See [Dependabot checks](#dependabot-checks). | Called by CI, Conda and pip-audit with read-only access. |
 | [conda-ci.yml](conda-ci.yml) | Distinct Conda install surface from root [`environment.yml`](../../environment.yml), dependency consistency, pytest coverage. Final sandbox smoke is advisory. | Main pushes and PRs. |
 | [lint.yml](lint.yml) | Ruff F/B/S blocks; broader Ruff and changed-file flake8/WPS report advisory findings. | Main/vendor branch pushes and PRs to `main` or `cc`. |
-| [script-lint.yml](script-lint.yml) | ShellCheck for every tracked `*.sh` and the `.githooks` bash hooks; Windows PowerShell PSScriptAnalyzer for `powershell/*.ps1`. Findings fail the jobs. | Main/vendor branch pushes and PRs to `main` or `cc`. |
+| [script-lint.yml](script-lint.yml) | ShellCheck for every tracked `*.sh` and the `.githooks` bash hooks; Windows PowerShell PSScriptAnalyzer for every tracked `*.ps1`. Findings fail the jobs. | Main/vendor branch pushes and PRs to `main` or `cc`. |
 | [codex-skills.yml](codex-skills.yml) | Repository skill metadata, inventory, references, and Python/shell syntax. It does not invoke a coding assistant. | Relevant main pushes/PRs, or manual dispatch. |
 | [nemo-guardrails.yml](nemo-guardrails.yml) | Real pinned NeMo actions and Numbat/CEL gateway acceptance; generation-call inventory is advisory. | Main pushes and PRs, excluding changes only to `docs/` or `.claude/`. |
 | [numbat-rules.yml](numbat-rules.yml) | Known-bad/clean fixtures, emitted stream schema, pre-action rules, and CEL evaluation. | Main pushes/PRs, excluding changes only to `docs/` or `.claude/`. |
@@ -66,7 +66,7 @@ Accepted dependency risks live in root [`SECURITY.md`](../../SECURITY.md).
 | [claude.yml](claude.yml) | Answers `@claude` PR comments; defaults to review/explanation. | Owner-only, open same-repository PR. Write mode requires `write access approved for this PR` as the comment's last line. |
 
 Assistant workflows can incur provider charges. All three Codex workflows use
-the SHA-pinned Codex Action v1.14 with `drop-sudo` on hosted Ubuntu. If the
+the SHA-pinned Codex Action v1.16 with `drop-sudo` on hosted Ubuntu. If the
 advisory action fails or returns no result, the Review PR job adds a warning
 and a run summary. Check the run and reviewed SHA before relying on a review.
 

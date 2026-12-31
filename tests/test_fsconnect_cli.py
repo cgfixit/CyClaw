@@ -214,7 +214,7 @@ def test_self_test_command(tmp_path):
 # ── exit codes are an API ────────────────────────────────────────────────────
 
 def test_main_maps_typed_errors_and_does_not_mask_untyped_bugs(tmp_path, monkeypatch):
-    """Dispatch-point handler, matching agentic/cli.py::main (#824).
+    """Dispatch-point handler (#824).
 
     utils/ops_runner.py's _FSCONNECT_LABELS maps 0/2/3/4 and reports everything
     else as "unknown", so an escaping error made /ops/fsconnect unclassifiable.

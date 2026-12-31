@@ -203,8 +203,7 @@ class TestOpsSync:
         assert [e["event"] for e in audit_events] == ["ops_sync_error"]
 
     def test_timeout_is_a_typed_504(self, monkeypatch):
-        """A budget-killed CLI is a 504 OPS_TIMEOUT (matching the harness
-        console's AGENTIC_TIMEOUT for the identical failure), never a generic
+        """A budget-killed CLI is a 504 OPS_TIMEOUT, never a generic
         500 -- and the argv inside TimeoutExpired's repr is never echoed."""
         monkeypatch.setenv("CYCLAW_API_KEY", "test-key-123")
         client, audit_events = _build_app()

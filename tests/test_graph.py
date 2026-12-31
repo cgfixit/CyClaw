@@ -1777,7 +1777,7 @@ class TestGuardrailInputGraphIntegration:
 
 class TestGuardrailOutputNode:
     """Phase 4: offline output (grounding) rail after generation, local_llm
-    scope only. See docs/NeMo/phase4_implementation_plan.md Decision 3."""
+    scope only. See docs/NeMo/!phase4_implementation_plan.md Decision 3."""
 
     def test_no_guard_is_pure_passthrough(self):
         state = {"answer_model": "local", "answer": "some answer", "retrieved_docs": []}
@@ -1872,7 +1872,7 @@ class TestGuardrailOutputGraphIntegration:
     pre-Phase-4 (no output_guard passed), and a real check_output /
     build_output_guard wiring blocks an ungrounded local_llm answer while the
     grok/claude/offline_best_effort legs pass through unchecked even with
-    guardrails.enabled: true. See docs/NeMo/phase4_implementation_plan.md
+    guardrails.enabled: true. See docs/NeMo/!phase4_implementation_plan.md
     Decisions 2 and 4."""
 
     def _patch_guardrails_config(self, monkeypatch, tmp_path):

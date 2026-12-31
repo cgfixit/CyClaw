@@ -45,7 +45,7 @@ class TestChunkDocument:
         chunk before it -- same chunk_id-worthy content indexed twice (its own
         embedding, its own BM25 document). A window already reaching the end
         of the document must be the last one emitted."""
-        words = [f"w{i}" for i in range(512)]  # shipped chunk_size, exact boundary
+        words = [f"w{i}" for i in range(512)]  # exact boundary
         chunks = chunk_document(" ".join(words), chunk_size=512, overlap=50)
         assert len(chunks) == 1
         assert chunks[0] == " ".join(words)

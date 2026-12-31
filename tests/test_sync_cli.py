@@ -533,7 +533,7 @@ def test_unloadable_config_is_env_error_not_a_fake_safety_abort(tmp_path, cmd, c
 
 
 def test_main_maps_typed_errors_and_does_not_mask_untyped_bugs(monkeypatch):
-    """A dispatch-point handler, matching agentic/cli.py::main (#824).
+    """A dispatch-point handler (#824).
 
     Narrow on purpose: only the typed hierarchy is classified, so a real bug
     still raises rather than being flattened into a tidy exit 2.

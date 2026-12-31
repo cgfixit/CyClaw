@@ -82,7 +82,7 @@ class TestBootstrap:
         assert manager.login(BOOTSTRAP_USERNAME, _GOOD_PASSWORD).username == BOOTSTRAP_USERNAME
 
     def test_bootstrap_set_password_claim_loses_to_a_second_manager(self, tmp_path, monkeypatch):
-        """Two AuthManagers (gateway vs harness, or HTTP vs CLI) both see
+        """Two AuthManagers (gateway vs the cyclaw-user CLI) both see
         pending. Username-only UPDATE let the later writer overwrite the
         password and revoke the first session. The claim matches the pending
         hash, so the loser is AuthBootstrapComplete and the first session
@@ -121,7 +121,7 @@ class TestBootstrap:
     def test_bootstrap_if_empty_unique_violation_is_a_noop(self, tmp_path, monkeypatch):
         """If the empty-table COUNT is stale (the other process already
         inserted admin), INSERT hits the username PK. That must return False
-        rather than raising, so harness/gateway startup does not abort."""
+        rather than raising, so gateway startup does not abort."""
         monkeypatch.setattr(
             "utils.authn.hash_pending_placeholder",
             lambda: "pending$scrypt$placeholder",
@@ -181,8 +181,8 @@ class TestAccounts:
 
     def test_raced_duplicate_create_is_still_auth_user_exists(self, manager):
         # The pre-check and the INSERT are not one atomic step, and the lock
-        # guarding them orders only threads sharing this manager -- gateway,
-        # harness and the CLI each hold their own. Neutering the pre-check SELECT
+        # guarding them orders only threads sharing this manager -- the
+        # gateway and the CLI each hold their own. Neutering the pre-check SELECT
         # is what a writer committing in that window looks like from in here, and
         # it leaves the DB constraint as the only remaining defence. Before the
         # fix this raised the backend's raw error (sqlite3.IntegrityError, or

@@ -13,7 +13,6 @@ on:
       - '**/*.yaml'
       - 'pyproject.toml'
       - 'setup.cfg'
-      - 'pytest.ini'
       - 'requirements.txt'
       - 'constraints.txt'
       - 'Dockerfile'

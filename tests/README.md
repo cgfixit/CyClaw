@@ -51,7 +51,7 @@ It prints pass / supported / contradicted / forbidden agreement rates and
 writes `logs/evals/calibration_report.json`; it is report-only, so set a floor
 from a measured run rather than inventing one. The nightly trend is an
 operator-box job, not GitHub Actions (required CI never runs the live script
-and there is no self-hosted runner), for example:
+and the only self-hosted runner, `macbook-e2e.yml`'s, is on demand), for example:
 
 ```cron
 0 3 * * * cd /path/to/CyClaw && CYCLAW_EVAL_LIVE=1 .venv/bin/python tests/judge_eval.py >> logs/evals/nightly.log 2>&1
@@ -80,19 +80,22 @@ auto-discovered and need no coverage-source entry.
 | `conftest.py` | Shared config, retriever, and LLM fixtures. `test_config` is a **deepcopy** on purpose — a shallow copy leaks mutations across tests (`test_conftest_fixtures` guards this). |
 | `ci_rag_smoke.py` | Deliberately NOT `test_*`-named so pytest ignores it; runs as a separate CI step against a real index. Renaming it double-runs it and drags ChromaDB into the unit lane. |
 | `judge_eval.py` | Default-off 52-case groundedness evaluator. Builds an isolated real Chroma/BM25 index; the opt-in judge is Claude or a second loopback model. See `docs/EVALS.md`. |
-| `rerank_probes.py` | Answer keys for every answerable RAG probe, plus a fresh held-out probe set, for choosing the reranker veto (issue #1456). Labels a window by whether an answer key is in it, never by a model score. Read by `scripts/rerank_bakeoff.py` and `test_rerank_bakeoff.py`; no heavy imports. |
+| `rerank_probes.py` | Answer keys for every answerable RAG probe, plus a second probe set (held out until the 2026-09-26 bake-off spent it), for choosing the reranker veto (issue #1456). Labels a window by whether an answer key is in it, never by a model score. Read by `scripts/rerank_bakeoff.py` and `test_rerank_bakeoff.py`; no heavy imports. |
 | `judge_calibrate.py` | Runs the selected judge over 36 labeled fixture answers without generating contestant answers; reports agreement, not a CI gate. |
 | `TEST_SUITE_AUDIT.md`, `VERIFICATION_REPORT_3.12.md` | Point-in-time audit reports, kept beside the suite they audited. |
 | `apipsTest.ps1`, `cmd2index.bat` | Windows-side manual helpers; not collected by pytest. |
 | `nemo_runtime/` | Real NeMo engine, combined NeMo/Numbat CLI/CEL gateway HTTP acceptance, and logging privacy checks with a loopback-only harness (`network_jail.py`, `mock_openai.py`); collected with the main suite and skipped unless `CYCLAW_NEMO_RUNTIME=1`. |
 | `spend_live_probe.py` | Opt-in live spend probe, not `test_*`-named, so not collected. |
+| `native_e2e_hosted.py` | Gateway API checks driven by `native-e2e-hosted.yml` and `macbook-e2e.yml`; not collected. |
+| `fake_security.py`, `memory_seed.py` | Shared helpers: a stand-in macOS `security` CLI, and seed rows for the memory store tests. |
+| `fixtures/`, `security/` | Synthetic data for the evaluators and Numbat contracts; focused security regressions. |
 | `import_graph.py` | The AST import walker shared by the six `test_*_isolation.py` I6 guards; not collected. |
 | `numbat_shaped_events.py` | Drives one representative event per producer family (mainline audit projection, pre-action hook verdicts, CEL monitor, ops/fsconnect) into a throwaway stream; `python -m tests.numbat_shaped_events --frozen --out ...` regenerates `fixtures/numbat/cyclaw-shaped-*.ndjson`. Not collected; `test_numbat_cyclaw_shaped.py` and `numbat-rules.yml`'s `numbat-stream-contract` job hold its output to the pinned Numbat CLI and schema (issue #1458). |
 
 ## Conventions that bite
 
-- Never `import gate` at a test module's top level — it triggers full app init
-  (FastAPI + ChromaDB + retriever). Use a subprocess (`test_telemetry_kill`)
+- Do not `import gate` at a new test module's top level. It triggers full app
+  init (FastAPI + ChromaDB + retriever). Five older modules still do. Use a subprocess (`test_telemetry_kill`)
   or module-level patching (`test_gate`).
 - The conftest mock retriever's `min_score` (0.75) is intentionally different
   from production (0.028, RRF scale) — both are load-bearing; do not unify.

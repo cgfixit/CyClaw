@@ -2,7 +2,7 @@
 
 The bug class (PR #1216): a function pre-checks existence with a SELECT, then
 INSERTs bare. The in-process lock around the pair orders only threads sharing
-one manager -- the gateway, the harness and the cyclaw-user CLI each hold their
+one manager -- the gateway and the cyclaw-user CLI each hold their
 own AuthManager on the same DB file -- so a writer landing between the two
 statements turns the constraint into a raw backend error
 (sqlite3.IntegrityError, or psycopg's UniqueViolation; the two share no base
@@ -15,7 +15,7 @@ conflict into the SQL itself (``ON CONFLICT`` / ``OR IGNORE`` / ``OR REPLACE``).
 Scope is ``utils/authn_manager.py`` ONLY, and that is a measured decision, not
 an oversight. A full-repo inventory of every INSERT-executing function
 (authn_manager, authn_store, personality, ratelimit, memory/store,
-vector_store, sqlconnect) found every instance of the bug class in this one
+vector_store) found every instance of the bug class in this one
 module -- and found three functions elsewhere that are STRUCTURALLY identical
 to the bug yet safe only because of schema facts a cheap rule cannot know:
 
@@ -36,8 +36,8 @@ flows through ``self._sql_*`` attributes whose shape is fixed (a string literal,
 or an f-string whose leading fragment carries the verb), so a ~60-line detector
 reaches zero false positives.
 
-Lives in tests/ for the same reason tests/test_repo_hygiene.py gives: the three
-test legs are release gates, while lint.yml is advisory end to end, so a guard
+Lives in tests/ for the same reason tests/test_repo_hygiene.py gives: the four
+test legs are release gates, while lint.yml blocks on Ruff F/B/S only, so a guard
 that must block a merge has to run here.
 """
 

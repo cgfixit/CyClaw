@@ -79,7 +79,7 @@ def test_benign_query_degrades_when_disabled():
 
 def test_enabled_but_nemo_missing_degrades(monkeypatch):
     # Forced missing, so the test checks what its name says wherever it runs.
-    # Its old installed-NeMo branch expected blocked=False, but with 0.24
+    # Its old installed-NeMo branch expected blocked=False, but with NeMo
     # installed safe_generate runs NeMo's generate_async, whose intent
     # generation calls the model; with none reachable, that comes back blocked.
     monkeypatch.setattr("guardrails.integration.NEMO_AVAILABLE", False)
@@ -111,8 +111,8 @@ class _FakeRails:
     """Minimal stand-in for an LLMRails instance: returns a fixed answer.
 
     The generate_async signature deliberately mirrors the real
-    ``LLMRails.generate_async`` (nemoguardrails 0.23.0: prompt / messages /
-    options / state / streaming_handler) -- there is NO ``context`` kwarg, so
+    ``LLMRails.generate_async`` (prompt / messages / options / state /
+    streaming_handler; compared with the installed engine below) -- there is NO ``context`` kwarg, so
     a caller passing one raises TypeError here exactly as it would against
     the live engine. The previous stub accepted ``context=`` and masked the
     API mismatch that made live rails silently never run (review P1).
@@ -193,7 +193,7 @@ def test_live_context_travels_via_relevant_chunks(monkeypatch):
     # context["relevant_chunks"], and the ONLY supported transport is a
     # context-role message -- not a system message (never inspected) and not
     # a ``context=`` kwarg (does not exist on the real engine). This call
-    # shape is what nemoguardrails 0.23.0 documents for generate_async.
+    # shape is what nemoguardrails documents for generate_async.
     rails = _FakeRails("rrf fusion combines ranks")
     _force_live(monkeypatch, lambda: rails)
     cfg = GuardrailsConfig(enabled=True)
@@ -227,8 +227,7 @@ def test_live_call_without_context_sends_only_the_user_message(monkeypatch):
 
 
 def test_fake_rails_signature_matches_real_llmrails_contract():
-    # Pins the documented LLMRails.generate_async call shape (nemoguardrails
-    # 0.23.0) so the stub can never silently accept an argument the real
+    # Pins the documented LLMRails.generate_async call shape so the stub can never silently accept an argument the real
     # engine would reject with TypeError (review P1). If NVIDIA adds a
     # ``context`` kwarg upstream, this test fails on purpose: re-audit the
     # transport before adopting it.
@@ -236,6 +235,8 @@ def test_fake_rails_signature_matches_real_llmrails_contract():
 
     params = set(inspect.signature(_FakeRails.generate_async).parameters)
     assert params == {"self", "prompt", "messages", "options", "state", "streaming_handler"}
+    rails_module = pytest.importorskip("nemoguardrails")
+    assert params == set(inspect.signature(rails_module.LLMRails.generate_async).parameters)
 
 
 def test_live_provider_error_degrades_not_raises(monkeypatch):
@@ -586,7 +587,7 @@ class TestCheckInput:
 
 class TestCheckOutput:
     """Phase 4: offline output (grounding) rail. See
-    docs/NeMo/phase4_implementation_plan.md Decision 1. check_output NEVER
+    docs/NeMo/!phase4_implementation_plan.md Decision 1. check_output NEVER
     generates -- it only scores an answer that already exists against the
     context it was (supposedly) grounded in."""
 

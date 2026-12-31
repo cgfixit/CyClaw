@@ -15,8 +15,9 @@ CyClaw is a **Python 3.12, offline-first FastAPI/LangGraph RAG gateway** and a s
 HTTP POST /query → gate.py (TrustedHost, rate-limit, injection filter, soul init)
   → graph.py (12-node LangGraph state machine)
     retrieve → route_by_score
-      ├─ score ≥ min_score → guardrail_input → local_llm
-      └─ score < min_score → user_gate
+      ├─ best cosine ≥ min_semantic_score → guardrail_input → local_llm
+      │    (RRF ≥ min_score only when no hit has a cosine)
+      └─ otherwise → user_gate
             ├─ confirmed + hybrid + provider key
             │    → pre_action_hook_<provider> → grok_fallback | claude_fallback
             └─ otherwise → guardrail_input → offline_best_effort
@@ -51,7 +52,7 @@ Six invariants are design constraints enforced by graph wiring, not runtime flag
 | # | Invariant | Violated if you… |
 |---|---|---|
 | I1 | **RAG-first** — `retrieve` is the unconditional graph entry point | Add any node/edge that answers before `retrieve` runs |
-| I2 | **Topology = Policy** — routing via graph edges only, never LLM decisions or ad-hoc `if` | Add runtime branches outside `score_router`/`guardrail_router`/`user_gate_router` |
+| I2 | **Topology = Policy** — routing via graph edges only, never LLM decisions or ad-hoc `if` | Add runtime branches outside `score_router`/`guardrail_router`/`user_gate_router`/`pre_action_hook_router` |
 | I3 | **Triple-gated external fallback** — Grok/Claude require `mode=="hybrid"` AND `<provider>.enabled` AND `user_confirmed_online` | Route to `grok_fallback`/`claude_fallback` without all three |
 | I4 | **Audit convergence** — all paths reach `audit_logger` before END | Add any path to END that skips `audit_logger` |
 | I5 | **Soul governance** — soul mutation requires a non-empty human `reason` string and goes through `PersonalityManager.apply_evolution` atomically with injection scan | Write `soul.md` without `reason`, or bypass `PersonalityManager` |
@@ -108,20 +109,21 @@ Do **not** overwrite the committed real `data/personality/soul.md` in normal loc
 # Invariant guard (run after any change to core files; must exit 0)
 python3 .claude/skills/invariant-guard/check_invariants.py
 
-# Lint (CI-enforced via lint.yml)
-ruff check --select E,F,I,B,C4,UP,S .
+# Lint: lint.yml blocks on F,B,S; the wider set is advisory
+ruff check --select F,B,S .
+ruff check --select E,F,I,B,C4,UP,S --ignore E501 .
 
-# Full test suite (GROK_API_KEY must be non-empty)
+# Full test suite: CI and the owner run it (GROK_API_KEY must be non-empty)
 GROK_API_KEY=dummy pytest tests/ -q --tb=short
 
 # RAG smoke (intentionally NOT named test_*.py — do not rename it)
 GROK_API_KEY=dummy python -m tests.ci_rag_smoke
 
-# Agentic targeted tests
-GROK_API_KEY=dummy pytest tests/test_agentic_*.py -q
+# fsconnect targeted tests
+GROK_API_KEY=dummy pytest tests/test_fsconnect_*.py -q
 
 # Postgres tests (require a live Postgres/pgvector service — skip in standard env)
-pytest tests/test_personality_postgres.py tests/test_ratelimit_postgres.py tests/test_pgvector_store.py -q --tb=short
+pytest tests/test_personality_postgres.py tests/test_ratelimit_postgres.py tests/test_pgvector_store.py tests/test_authn_postgres.py -q --tb=short
 
 # Types — best-effort only, NOT CI-enforced; bare "mypy ." errors due to utils/ lacking __init__.py
 mypy --strict --python-version 3.12 --explicit-package-bases "<touched files only>"
@@ -159,7 +161,7 @@ Workflow files are actionlint/zizmor checked; third-party actions are SHA-pinned
 - **Raise typed errors** from `utils/errors.py` (rooted at `RAGError`). No bare `raise Exception(...)` or `except:`.
 - **Use `subprocess.run([...], list-form)`** — never `shell=True` with user input.
 - **Do not commit** caches, indexes, logs, `.env` files, secrets, or local path artifacts.
-- **`min_score: 0.028`** is on the RRF fusion scale (scores rarely exceed ~0.1). Do not "fix" it toward cosine-like 0.5.
+- **`min_score: 0.028`** is on the RRF fusion scale (ceiling 2/60 ≈ 0.033) and gates only when no hit has a cosine. Do not "fix" it toward cosine-like 0.5.
 - The server boots without `GROK_API_KEY`; Grok reports unavailable until the key is set.
 
 ---
@@ -172,10 +174,10 @@ Included here so Copilot can accurately advise on process when asked.
 2. Make narrow, targeted changes. Touch only files named in the task.
 3. Add or update tests; ensure they use `tests/conftest.py` fixtures and start no live service.
 4. Run `python3 .claude/skills/invariant-guard/check_invariants.py` — must exit 0.
-5. Run `ruff check --select E,F,I,B,C4,UP,S .` — must be clean.
-6. Run `GROK_API_KEY=dummy pytest tests/ -q --tb=short` — must be green.
-7. Use conventional commits (`feat:`, `fix:`, `chore:`, `docs:`, `ci:`, `test:`).
-8. Open a **draft PR**; body = What / Why / Risk to monitor. One concern per PR.
+5. Run `ruff check --select F,B,S .` — must be clean.
+6. Run the changed code directly and read its output. CI runs the full suite (`CLAUDE.md` §5).
+7. Commit subjects follow `[prefix] - Short descriptive sentence` (`CLAUDE.md` §5).
+8. Open a **draft PR** with the body filled in from `.github/PULL_REQUEST_TEMPLATE.md`. One concern per PR.
 9. Never push to `main` directly.
 10. Report skipped checks honestly (e.g. Postgres tests skipped — no live service).
 

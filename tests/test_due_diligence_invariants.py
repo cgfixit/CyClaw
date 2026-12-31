@@ -324,7 +324,7 @@ class TestAuditConvergence:
 
     def test_every_external_node_edges_to_audit_logger(self):
         # Both external providers must converge at audit_logger -- via
-        # guardrail_output since Phase 4 (docs/NeMo/phase4_implementation_plan.md
+        # guardrail_output since Phase 4 (docs/NeMo/!phase4_implementation_plan.md
         # Decision 4): all four answer nodes now edge to guardrail_output, and
         # guardrail_output has exactly one unconditional outbound edge, to
         # audit_logger. Convergence still holds, just through one more hop.
@@ -692,10 +692,7 @@ class TestFallbackRequireUserConfirmIsUnwired:
 class TestShippedCoreConfigContract:
     """Pins the SHIPPED config.yaml's core posture keys.
 
-    TestShippedAgenticConfigContract (tests/test_agentic_config.py) pins the
-    agentic block against the real file, and it earns its keep: it is what
-    would catch an accidental `agentic.enabled: true`. The core request path
-    had no equivalent, and the gap is not hypothetical -- the operator commit
+    The gap this closes is not hypothetical -- the operator commit
     of 2026-08-07 flipped app.mode, app.debug, and BOTH models.<provider>
     .enabled in the shipped file and no test broke, because no test read those
     keys from it.
