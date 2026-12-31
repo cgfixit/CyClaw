@@ -84,7 +84,7 @@ these values silence vendor telemetry readers; they do not close sockets.
    | chromadb (**pinned 1.5.9**) | The `CHROMA_OTEL_*` names are this version's legacy surface and `otel_init()` early-returns on granularity `none`. Current Chroma docs use different names — record by version; do NOT blindly replace the legacy names while the pin stays 1.5.9. `Settings(anonymized_telemetry=False)` still governs only the PostHog path. |
    | langsmith/langchain | 4-name precedence (`get_env_var` lru_cache latch) unchanged? Upload-without-API-key still only warns? `LANGSMITH_RUNS_ENDPOINTS` still a fan-out destination? |
    | onnxruntime | `ORT_DISABLE_TELEMETRY` still the documented pre-init env control (Privacy.md)? `disable_telemetry_events()` still the API? Any new event class before init that the env var misses? |
-   | huggingface_hub (**pinned 1.32.0**, direct) | `HF_HUB_DISABLE_TELEMETRY` OR `DISABLE_TELEMETRY` OR `DO_NOT_TRACK` still computed in `constants.py`? (Re-read at the v1.32.0 tag 2026-09-28: yes, unchanged.) |
+   | huggingface_hub (**pinned 2.8.0**, direct) | `HF_HUB_DISABLE_TELEMETRY` OR `DISABLE_TELEMETRY` OR `DO_NOT_TRACK` still computed in `constants.py`? (Re-read in the installed 2.8.0 on 2026-12-31: yes. The same flag now also silences `hf_xet` transfer reports.) |
    | nemoguardrails | `NEMO_GUARDRAILS_NO_USAGE_STATS` / `DO_NOT_TRACK` still honored (0.25.0: `telemetry.py`)? Sink still `events.telemetry.data.nvidia.com`? |
    | gh / PowerShell | `GH_TELEMETRY` value set unchanged? `POWERSHELL_TELEMETRY_OPTOUT` still read once at startup? |
 

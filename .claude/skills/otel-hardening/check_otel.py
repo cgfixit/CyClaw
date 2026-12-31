@@ -310,20 +310,22 @@ INVENTORY: tuple[dict[str, object], ...] = (
         "url": "https://github.com/langchain-ai/langgraph/tree/main/libs/cli",
         "versions": "langgraph==1.3.5 family", "enforcement": "env before any CLI use",
         "scope": "dev tooling only (no runtime path invokes the CLI)",
-        "reviewed": "2026-08-15", "evidence": "belt-and-suspenders; runtime langgraph carries no own telemetry",
+        "reviewed": "2026-12-31",
+        "evidence": "belt-and-suspenders; runtime langgraph carries no own telemetry. langgraph-cli 0.5.2 wheel "
+                    "read 2026-12-31: analytics.py still returns early when LANGGRAPH_CLI_NO_ANALYTICS == \"1\"",
     },
     {
         "name": "huggingface-hub telemetry ping", "category": 1,
         "controls": {"HF_HUB_DISABLE_TELEMETRY": "1", "DO_NOT_TRACK": "1"},
         "url": "https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables",
-        "versions": "==1.32.0 (direct pyproject pin; also imported by sentence-transformers/transformers)",
+        "versions": "==2.8.0 (direct pyproject pin; also imported by sentence-transformers/transformers)",
         "enforcement": "env before import; constants.py ORs HF_HUB_DISABLE_TELEMETRY / DISABLE_TELEMETRY / "
                        "DO_NOT_TRACK. Distinct from the CONDITIONAL offline pair (first-run bootstrap fetch "
                        "is category 3, below)",
-        "scope": "embeddings + reranker model handling", "reviewed": "2026-09-28",
-        "evidence": "send_telemetry() HEAD request path read in 1.26.0; the three-name OR in constants.py "
-                    "re-read at the v1.32.0 tag on 2026-09-28 (see LAST_VERIFIED_VENDOR_PINS) -- same names, "
-                    "same _is_true semantics",
+        "scope": "embeddings + reranker model handling", "reviewed": "2026-12-31",
+        "evidence": "installed 2.8.0 read 2026-12-31: send_telemetry() returns before queueing its HEAD request "
+                    "when the flag is set, and constants.py ORs the same three names with the same _is_true "
+                    "semantics. The vendor docs add that the flag also stops hf_xet transfer reports",
     },
     {
         "name": "nemoguardrails usage stats", "category": 1,
@@ -369,8 +371,11 @@ INVENTORY: tuple[dict[str, object], ...] = (
                     "sdk==1.46.2, semantic-conventions==0.67b2, exporter-otlp-proto-grpc==1.46.2",
         "enforcement": "env before import; OTEL_CONFIG_FILE / OTEL_EXPERIMENTAL_CONFIG_FILE are REMOVED "
                        "outright because declarative configuration outranks these values",
-        "scope": "any OTel-instrumented dependency", "reviewed": "2026-08-27",
-        "evidence": "declarative-config precedence per the OTel spec; scrub covers it",
+        "scope": "any OTel-instrumented dependency", "reviewed": "2026-12-31",
+        "evidence": "installed sdk 1.46.2 read 2026-12-31: the tracer, meter and logger providers read "
+                    "OTEL_SDK_DISABLED, an exporter list of \"none\" yields no exporters, and _configure() "
+                    "takes OTEL_CONFIG_FILE before any of them. OTEL_EXPERIMENTAL_CONFIG_FILE has no reader left "
+                    "at this version; the scrub keeps it for older SDKs",
     },
     {
         "name": "github cli (gh)", "category": 1,
@@ -416,7 +421,9 @@ INVENTORY: tuple[dict[str, object], ...] = (
         "controls": {"POWERSHELL_UPDATECHECK": "Off"},
         "url": "https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_update_notifications",
         "versions": "pwsh 7+", "enforcement": "same boundaries as POWERSHELL_TELEMETRY_OPTOUT",
-        "scope": "task wrappers / launchers", "reviewed": "2026-08-27", "evidence": "documented notification check",
+        "scope": "task wrappers / launchers", "reviewed": "2026-12-31",
+        "evidence": "about_Update_Notifications (7.6) re-read 2026-12-31: Off still turns the feature off, and the "
+                    "variable must be set before PowerShell starts",
     },
     {
         "name": "pip version check", "category": 2,
@@ -433,8 +440,9 @@ INVENTORY: tuple[dict[str, object], ...] = (
         "versions": "hf CLI (never spawned by CyClaw)",
         "enforcement": "shell-only: HF_HUB_DISABLE_UPDATE_CHECK=1 documented in the reference .env for "
                        "operators who run the CLI by hand; a Python-side key would sit unread",
-        "scope": "operator shell only", "reviewed": "2026-08-27",
-        "evidence": "no CyClaw code path launches the hf CLI (repo grep)",
+        "scope": "operator shell only", "reviewed": "2026-12-31",
+        "evidence": "no CyClaw code path launches the hf CLI (repo grep 2026-12-31). The vendor docs keep the name; it "
+                    "now also skips the GitHub check for installed CLI extensions",
     },
     {
         "name": "homebrew analytics", "category": 2,
@@ -443,8 +451,9 @@ INVENTORY: tuple[dict[str, object], ...] = (
         "versions": "external binary",
         "enforcement": "shell-only: macos/setup-from-clone.sh exports HOMEBREW_NO_ANALYTICS=1 and runs "
                        "`brew analytics off` before its own brew calls; no other CyClaw code spawns brew",
-        "scope": "macOS setup script + operator shell", "reviewed": "2026-08-27",
-        "evidence": "setup-from-clone.sh:303-312 is the only brew invocation site",
+        "scope": "macOS setup script + operator shell", "reviewed": "2026-12-31",
+        "evidence": "setup-from-clone.sh step 2 (the opt-out) and its confirmed `brew install python@3.12` are the "
+                    "only brew invocations (repo grep 2026-12-31); the vendor page documents both opt-outs unchanged",
     },
     {
         "name": "grok/claude cloud fallback", "category": 3, "controls": {},
@@ -452,32 +461,35 @@ INVENTORY: tuple[dict[str, object], ...] = (
         "versions": "grok-4.5 / claude-sonnet-5 endpoints",
         "enforcement": "triple gate (mode==hybrid AND provider.enabled AND per-request user_confirmed_online); "
                        "never mislabel as telemetry, never block with the kill map",
-        "scope": "graph user-gate path only", "reviewed": "2026-08-27",
-        "evidence": "I3; llm/client.py; trust_env=False on httpx clients",
+        "scope": "graph user-gate path only", "reviewed": "2026-12-31",
+        "evidence": "I3; llm/client.py; trust_env=False on all four httpx clients (re-read 2026-12-31)",
     },
     {
         "name": "telegram channel", "category": 3, "controls": {},
         "url": "docs/channels/TELEGRAM_DESIGN.md",
         "versions": "first-party httpx client (no vendor SDK; no SDK telemetry key exists)",
         "enforcement": "shipped enabled:false; loopback POST /query only; T3 consent for online",
-        "scope": "out-of-band channel", "reviewed": "2026-08-27",
-        "evidence": "telegram/ imports httpx directly; intentional remote API operations",
+        "scope": "out-of-band channel", "reviewed": "2026-12-31",
+        "evidence": "telegram/ imports httpx directly; intentional remote API operations; ships enabled: false "
+                    "(re-read 2026-12-31)",
     },
     {
         "name": "opentweet channel", "category": 3, "controls": {},
         "url": "docs/channels/OPENTWEET_DESIGN.md",
         "versions": "first-party httpx client (no vendor SDK; no SDK telemetry key exists)",
         "enforcement": "shipped enabled:false; generate-don't-load scheduling; public-write human gate",
-        "scope": "out-of-band channel", "reviewed": "2026-08-27",
-        "evidence": "opentweet/ imports httpx directly; intentional remote API operations",
+        "scope": "out-of-band channel", "reviewed": "2026-12-31",
+        "evidence": "opentweet/ imports httpx directly; intentional remote API operations; ships enabled: false "
+                    "and always sends user_confirmed_online: false (re-read 2026-12-31)",
     },
     {
         "name": "rclone/dropbox sync", "category": 3, "controls": {},
         "url": "https://rclone.org/docs/",
         "versions": "external rclone binary",
         "enforcement": "out-of-band python -m sync.cli; the corpus mirror IS the feature traffic",
-        "scope": "sync/ only", "reviewed": "2026-08-27",
-        "evidence": "intentional data-plane traffic; scheduler now delivers the canonical env regardless",
+        "scope": "sync/ only", "reviewed": "2026-12-31",
+        "evidence": "intentional data-plane traffic; every rclone child gets child_environment(\"sync\") and "
+                    "generated jobs carry scheduler_env_overlay() (re-read 2026-12-31)",
     },
     {
         "name": "postgres drivers (pgvector/psycopg)", "category": 3, "controls": {},
@@ -525,9 +537,14 @@ INVENTORY: tuple[dict[str, object], ...] = (
         "versions": "external app (optional local provider)",
         "enforcement": "operationally separate; NO documented telemetry environment switch was found -- its "
                        "updater/model-catalog/cloud operations remain app-level policy the operator controls "
-                       "in the app itself. Do not invent a control",
-        "scope": "optional local inference", "reviewed": "2026-08-27",
-        "evidence": "negative finding recorded per issue #1135",
+                       "in the app itself. Do not invent a control. LM Link (`lms link disable` turns it off) "
+                       "lets the localhost server answer from a linked remote device, which CyClaw's loopback "
+                       "check cannot see",
+        "scope": "optional local inference (models.local_llm.fallback ships enabled: false)",
+        "reviewed": "2026-12-31",
+        "evidence": "negative finding of issue #1135 re-checked 2026-12-31: llms-full.txt names no telemetry or "
+                    "update switch, and the app privacy policy (updated 2026-10-19) says the app includes no "
+                    "telemetry, only update checks, model search/downloads and opt-in cloud features",
     },
     {
         "name": "numbat projection (+ cel-python)", "category": 4, "controls": {},
@@ -539,13 +556,15 @@ INVENTORY: tuple[dict[str, object], ...] = (
                     "extra, default-off, with its "
                     "exclusive transitives google-re2==1.1.20261208 / jmespath==1.1.0 / lark==1.3.1 / "
                     "pendulum==3.3.0 pinned in constraints.txt (issue #1458) -- a regex engine binding, a JSON "
-                    "query library, a parser, and a datetime library: none imports socket/urllib/http "
-                    "(checked 2026-09-26), so they add no egress to the default-off CEL monitor",
+                    "query library, a parser, and a datetime library, none of which imports a network "
+                    "module. cel-python itself ships celpy/c7nlib.py, which imports urllib.request, but nothing "
+                    "in celpy or CyClaw loads it: a compile and evaluate left socket, http.client and "
+                    "urllib.request unimported (run 2026-12-31)",
         "enforcement": "local NDJSON file only (logs/numbat-events.ndjsonl); numbat.enabled: false disables. "
                        "Every event carries hostname/username/uid endpoint metadata -- a second sensitive "
                        "LOCAL log, not a privacy improvement. No runtime HTTP sink exists or is implicitly "
                        "configured. NEVER added to the env kill map",
-        "scope": "every audit record when enabled (ships enabled: true)", "reviewed": "2026-08-27",
+        "scope": "every audit record when enabled (ships enabled: true)", "reviewed": "2026-12-31",
         "evidence": "build_endpoint() in utils/numbat_emitter.py; file sink only",
     },
     {
@@ -557,15 +576,16 @@ INVENTORY: tuple[dict[str, object], ...] = (
                        "probe, subnet sweep, or packet send exists in the code. Ships enabled: false and "
                        "refuses to run with an empty allowed_cidrs",
         "scope": "out-of-band python -m agentic.netconnect.cli only (I6: never imported by core)",
-        "reviewed": "2026-09-02",
-        "evidence": "scope.py CIDR gate + client.py neighbor-cache read; zero socket sends in the package",
+        "reviewed": "2026-12-31",
+        "evidence": "scope.py CIDR gate + client.py neighbor-cache read; zero socket sends in the package "
+                    "(re-read 2026-12-31: gethostname/if_nameindex and one fixed-argv ip/arp call)",
     },
     {
         "name": "falco rules", "category": 4, "controls": {},
         "url": "docs/plans/NUMBAT_AND_ALWAYS_ON_ROADMAP.md",
         "versions": "detection-only, default-off deploy asset",
         "enforcement": "local detection; no sink configured by CyClaw", "scope": "optional deploy",
-        "reviewed": "2026-08-27", "evidence": "no egress mechanism in-repo",
+        "reviewed": "2026-12-31", "evidence": "no egress mechanism in-repo (no output sink in falco_rules.yaml or compose)",
     },
     {
         "name": "fastembed", "category": 5, "controls": {},

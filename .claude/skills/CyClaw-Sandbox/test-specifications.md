@@ -75,24 +75,40 @@ not through the runner. Missing dependencies fail visibly.
 
 ```
 Query -> retrieve_node (N1) -> route_by_score_node (N2)
-  score < threshold -> user_gate_node (N3b)
-    user_confirmed_online=None -> needs_confirm=True (UI shows buttons)
+  miss -> user_gate_node (N3b)
+    user_confirmed_online=None -> audit_logger, needs_confirm=True (UI shows buttons)
     user_confirmed_online=True + online_provider="grok" -> pre_action_hook_grok
       -> grok_fallback_node = _external_fallback_node(..., provider="grok", label="Grok")
     user_confirmed_online=True + online_provider="claude" -> pre_action_hook_claude
       -> claude_fallback_node = _external_fallback_node(..., provider="claude", label="Claude")
-    user_confirmed_online=False -> offline_best_effort_node
-  score >= threshold -> local_llm_node (N3a)
+    a hook that denies -> audit_logger, answer_model="hook-denied"
+    declined, or the selected provider unusable -> guardrail_input_node
+      -> offline_best_effort_node
+  hit -> guardrail_input_node -> local_llm_node (N3a)
+A blocked guardrail_input_node -> audit_logger
+All four answer nodes -> guardrail_output_node -> audit_logger
 ALL paths -> audit_logger_node (N4) -> END
 ```
 
+Twelve nodes in total. External answers skip `guardrail_input_node`; the triple
+gate covers them.
+
 ### Gate 1: Score Gate
-- `route_by_score_node(state, cfg)`: score >= 0.028 -> local_llm, else user_gate
+`route_by_score_node(state, cfg)` decides hit or miss (every number derives from
+`config.yaml`'s `retrieval:` block):
+
+- Any hit in the first `LOCAL_CONTEXT_CHUNKS` carries a cosine: the best one must
+  reach `min_semantic_score`. RRF rank does not matter.
+- `min_rerank_score` can then turn that hit into a miss, never the reverse. It
+  ships `null`, so the logit is only audited.
+- No cosine at all (keyword-only degrade): `top_score >= min_score`, on the RRF
+  scale.
 
 ### Gate 2: User Gate (Hardcoded, NOT Config-Driven)
 - `user_gate_router`: `confirmed is None` -> `audit_logger` (pause, show buttons)
-- **IMPORTANT**: `policy.fallback.require_user_confirm` is UNWIRED. Setting it
-  false has NO effect. The pause is hardcoded in `user_gate_router`.
+- **IMPORTANT**: `policy.fallback.require_user_confirm` is UNWIRED: the pause is
+  hardcoded in `user_gate_router`. Setting it false does not skip the pause;
+  `utils/config_validation.py` refuses to boot on it.
 
 ### Gate 3: Availability + Pre-Action Hook Gate
 - `user_gate_router(state, grok, claude)`: checks `online_provider` + `client.is_available()`
@@ -147,8 +163,8 @@ def test_grok_connection_only():
 - 401/403: fail fast (no retry)
 - Read timeout: NOT retried (`retry_on_timeout=False`)
 
-#### G4-G6: Triple-Gate Integration, Deny Path, Unavailable
-See SKILL.md Phase 5 for full test code.
+#### Triple-Gate Integration, Deny Path, Unavailable
+Runnable code: `phase_triple_gate()` in `run_full_verification.py` (its G2-G4).
 
 ### Claude Tests
 
@@ -179,8 +195,8 @@ def test_claude_connection_only():
 - 401/403: fail fast
 - Malformed response: Claude-specific error mapping
 
-#### C4-C8: Triple-Gate, Cross-Provider, Soul Privacy, Unavailable
-See SKILL.md Phase 5.
+#### Triple-Gate, Cross-Provider, Soul Privacy, Unavailable
+Runnable code: `phase_triple_gate()` in `run_full_verification.py` (its C2-C5).
 
 ### Cross-Provider Tests
 
@@ -258,15 +274,18 @@ From `tests/test_due_diligence_invariants.py` (14 test classes):
 - `build_graph` -> `set_entry_point("retrieve")` is present
 
 ### TestExternalCallGateRuntimeHalf
-- Both grok+claude require: hybrid mode + model enabled + API key set + user confirm
+- At run time the graph requires user confirmation, the selected
+  `online_provider`, and an available client (API key set)
+- It deliberately does not read `app.mode`; that half lives in `gate.py`
 - Runtime gate fires for each provider independently
 
 ### TestExternalCallGateConstructionHalf
-- `build_graph` only constructs GrokClient/ClaudeClient when mode=hybrid AND model enabled
+- `gate.py` constructs GrokClient/ClaudeClient only when mode=hybrid AND
+  `models.<provider>.enabled`; `build_graph` just receives the result
 - Offline mode: no external clients constructed
 
 ### TestAuditConvergence
-- Every node routes to `audit_logger`
+- Every path reaches `audit_logger`
 - `audit_logger` -> END (no further nodes)
 - Audit log written on every path
 
@@ -281,31 +300,40 @@ From `tests/test_due_diligence_invariants.py` (14 test classes):
 - Non-empty reason required for soul mutation
 
 ### TestSoulInjectionScanBoundary
-- Injection scanner covers all 33 banned patterns
-- Scanner runs on proposed soul content before apply
+- `apply_evolution` refuses injected soul content before any write
+- The scan is write-path only: `reload()` adopts a directly edited or
+  drift-recovered `soul.md` verbatim, unscanned. A test pins that half too, so
+  adding a scan there is a deliberate change (`INVARIANTS.md`)
 
 ### TestAuditQueryPrivacy
-- Audit log contains SHA-256 hashes of queries, NEVER plaintext
-- `hash_query()` used for query identification
+- With `logging.audit_fields.include_query_hash: true` (shipped), the audit log
+  holds a keyed HMAC-SHA256 fingerprint of the query, never its text
+- With the flag off, the raw query is persisted (subject only to PII
+  redaction). A test pins that leak, so the flag is a privacy control
 
 ### TestSanitizerCwdIndependence
-- Config loading works regardless of current working directory
-- `load_config()` resolves paths correctly
+- `check_input` and `sanitize_chunk` still filter when the process runs from a
+  foreign working directory
 
 ### TestMcpNoLlmPath
-- MCP server code path never calls LLM directly
-- MCP routes through graph, not direct LLM calls
+- `mcp_hybrid_server.py` imports no LLM client and no graph; it calls the
+  retriever directly
+- Its capabilities declare `"sampling": None`
 
 ### TestCoreModuleIsolation
-- `agentic/` never imported by `gate.py`, `graph.py`, `mcp_hybrid_server.py`
-- All agentic modules run via subprocess only
+- `gate.py`, `gate_ops.py`, `graph.py` and `mcp_hybrid_server.py` never import
+  `agentic`, `sync` or `guardrails`
+- `invariant-guard` I6 is the wider check: all six core files, plus `telegram`
+  and `opentweet`
 
 ### TestHealthEmbeddingsSignalIsStatic
-- Embeddings health signal does not depend on model being loaded
-- Static config check, not dynamic model inference
+- `/health` reports `embeddings_local` healthy unconditionally. It is a label,
+  not a probe: a missing model still shows healthy. Read `index_ready` and
+  `graph_ready` for retrieval readiness
 
 ### TestFallbackRequireUserConfirmIsUnwired
-- **CRITICAL**: `policy.fallback.require_user_confirm` is NOT read by any production code
+- **CRITICAL**: `policy.fallback.require_user_confirm` never reaches routing.
+  Only `utils/config_validation.py` reads it, to reject any value but `true`
 - `gate.py` and `graph.py` both grep-negative for the string
 - `user_gate_router` hardcodes `confirmed is None` -> pause
 - Config key kept for backward compat but documented as unwired
@@ -350,34 +378,46 @@ All endpoints require `CYCLAW_API_KEY`.
 | SC-1 | GET | `/soul` | - | 401 without API key |
 | SC-2 | GET | `/soul` | `Authorization: Bearer <key>` | 200, `{soul, version, source}` |
 | SC-3 | POST | `/soul/propose` | `{new_soul, reason}` | 200, `{current_sha, proposed_sha, ...}` |
-| SC-4 | POST | `/soul/apply` | `{new_soul, reason}` | 200, `{status, version, source}` |
-| SC-5 | POST | `/soul/apply` | `{new_soul}` (no reason) | 400 (injection/reason required) |
+| SC-4 | POST | `/soul/apply` | `{new_soul, reason}` | 200, `{status, version, sha256}` |
+| SC-5 | POST | `/soul/apply` | `{new_soul}` (missing or empty reason) | 422, `VALIDATION_ERROR` |
+| SC-5b | POST | `/soul/apply` | `{new_soul, reason: "  "}` | 400, `INVALID_REASON` |
+| SC-5c | POST | `/soul/apply` | injected `new_soul` | 400, `PROMPT_INJECTION_BLOCKED` |
 | SC-6 | POST | `/soul/reload` | - | 200, `{status: "reloaded", version}` |
 | SC-7 | POST | `/soul/restore` | - | 200 or 404 (no .bak) |
 | SC-8 | POST | `/soul/propose` | - | 429 when rate limited |
+
+### Ops response shape
+
+Every accepted `/ops/*` call returns 200 with one envelope: `{subsystem, action,
+exit_code, ok, label, stdout, stderr, parsed, config}`. `config` is that
+subsystem's configured switches, read by the gateway itself. A CLI that fails still answers
+200, with `ok: false` and its exit code. `parsed` carries the JSON of a
+successful fsconnect `list`, `read`, `stat`, `grep` or `glob`, and is null
+otherwise. Both connectors ship disabled, and a disabled one answers `ok: true`
+with "nothing to do" in `stdout`, so check `stdout` or `parsed`, not `ok` alone.
 
 ### Sync Console (`/ops/sync`)
 
 | Test | Action | Body | Expected |
 |------|--------|------|----------|
-| SYNC-1 | `status` | `{action: "status"}` | `{config: {enabled, direction, schedule}}` |
-| SYNC-2 | `sync` + dry_run | `{action: "sync", dry_run: true}` | `{exit_code, label, ok}` |
+| SYNC-1 | `status` | `{action: "status"}` | Report in `stdout`; `config: {enabled, direction, max_delete, max_transfer, schedule}` |
+| SYNC-2 | `sync` + dry_run | `{action: "sync", dry_run: true}` | Dry-run report, nothing copied |
 | SYNC-3 | `sync` | `{action: "sync", dry_run: false}` | Full sync |
 | SYNC-4 | `schedule` | `{action: "schedule"}` | Schedule enabled |
 | SYNC-5 | `unschedule` | `{action: "unschedule"}` | Schedule disabled |
-| SYNC-6 | unknown | `{action: "destroy"}` | 400, `OPS_BAD_ACTION` |
+| SYNC-6 | unknown | `{action: "destroy"}` | 422 at the schema boundary |
 
 ### Filesystem Console (`/ops/fsconnect`)
 
 | Test | Action | Body | Expected |
 |------|--------|------|----------|
-| FS-1 | `status` | `{action: "status"}` | `{config: {...}}` |
-| FS-2 | `list` | `{action: "list", root, path}` | `{entries: [...]}` |
-| FS-3 | `read` | `{action: "read", root, path}` | `{content, size, ...}` |
-| FS-4 | `stat` | `{action: "stat", root, path}` | Path info dict |
-| FS-5 | `grep` | `{action: "grep", root, path, pattern}` | `{matches, match_count}` |
-| FS-6 | `glob` | `{action: "glob", root, pattern}` | `{matches, match_count}` |
-| FS-7 | unknown | `{action: "delete"}` | 400 |
+| FS-1 | `status` | `{action: "status"}` | Report in `stdout`; `config: {enabled, allowed_roots, writes_enabled, max_file_bytes}` |
+| FS-2 | `list` | `{action: "list", root, path}` | `parsed: {entries: [...], count, ...}` |
+| FS-3 | `read` | `{action: "read", root, path}` | `parsed: {content, size, injection_flags, ...}` |
+| FS-4 | `stat` | `{action: "stat", root, path}` | `parsed: {name, type, size, mode, mtime, ...}` |
+| FS-5 | `grep` | `{action: "grep", root, path, pattern}` | `parsed: {matches, match_count, ...}`; literal pattern only, `path` below the root |
+| FS-6 | `glob` | `{action: "glob", root, pattern}` | `parsed: {matches, match_count, truncated, ...}` |
+| FS-7 | unknown | `{action: "delete"}` | 422 at the schema boundary |
 
 ---
 
@@ -394,16 +434,15 @@ models:
     enabled: true
 policy:
   fallback:
-    require_user_confirm: true  # UNWIRED - hardcoded in user_gate_router
+    require_user_confirm: true  # UNWIRED; any other value refuses to boot
     send_local_context_to_grok: false
     send_local_context_to_claude: false
     grok_max_prompt_chars: 8000
     claude_max_prompt_chars: 8000
-policy:
   privacy:
     redact_secrets_like:
       - "sk-[a-zA-Z0-9]{20,}"     # OpenAI-style
-      - "sk-ant-[a-zA-Z0-9_\\-]{20,}"  # Anthropic (Claude)
+      - "sk-ant-[a-zA-Z0-9_-]{20,}"  # Anthropic (Claude)
 ```
 - This is the SHIPPED posture: `app.mode: "hybrid"` and both
   `models.grok.enabled`/`models.claude.enabled` are `true` in the real
@@ -446,4 +485,4 @@ one of them as proof of real macOS behavior:
 | `tests/test_fsconnect_macos_policy.py` | SIMULATED | `sys.platform`/`os.stat` monkeypatched, cross-platform. |
 | `tests/test_macos_fsconnect_setup.py` | REAL | Real subprocess execution of the setup scripts, POSIX-generic. |
 | `tests/test_macos_scripts.py` | STATIC | Static content/regex pins, no execution. |
-| `tests/test_fsconnect_macos_real.py` (new) | REAL, Darwin-only | Real Darwin syscalls (`/Volumes` gate, Apple-metadata filtering, case-insensitive-APFS overlap, real `EACCES` mapping). `SF_DATALESS`/iCloud-dataless is explicitly NOT made real (can't be created deterministically in CI) and stays covered only by the simulated file above. |
+| `tests/test_fsconnect_macos_real.py` | REAL, Darwin-only | Real Darwin syscalls (`/Volumes` gate, Apple-metadata filtering, case-insensitive-APFS overlap, real `EACCES` mapping). `SF_DATALESS`/iCloud-dataless is explicitly NOT made real (can't be created deterministically in CI) and stays covered only by the simulated file above. |

@@ -22,17 +22,20 @@ links rather than restates.
 
 Nothing to `apt-get`. The default cloud image (Ubuntu 24.04) already has
 `/usr/bin/python3.12`, `ruff`, `uv`, `docker`, `curl`, and `git`. What it does
-**not** have is any CyClaw dependency in any interpreter, and its egress proxy
-denies two hosts CyClaw's install and index paths need:
+**not** have is any CyClaw dependency in any interpreter. Which hosts its egress
+proxy allows is a setting of each cloud environment, so the same image behaves
+differently between sessions:
 
-| Host | Denied? | Consequence |
-|---|---|---|
-| `pypi.org`, `files.pythonhosted.org` | no | pip works |
-| `download.pytorch.org` | **yes** (org policy, 403 on CONNECT) | `torch==2.13.0+cpu` is unresolvable |
-| `huggingface.co` | **yes** | `all-MiniLM-L6-v2` cannot download, so the index cannot be built |
-| `github.com` (git over the proxy) | no | fetch/push work |
+| Host | 2026-09-06 | 2026-12-31 | When it is denied |
+|---|---|---|---|
+| `pypi.org`, `files.pythonhosted.org` | allowed | allowed | nothing installs |
+| `download.pytorch.org` | denied (403 on CONNECT) | allowed | `torch==2.14.1+cpu` is unresolvable; the driver falls back to PyPI |
+| `huggingface.co` | denied | allowed | `all-MiniLM-L6-v2` cannot download, so the index cannot be built |
+| `api.osv.dev` | not checked | denied | use PyPI's per-release JSON instead (below) |
+| `github.com` (git over the proxy) | allowed | allowed | no fetch or push |
 
-Check the live picture before assuming: `bash .claude/skills/cyclaw-gotchas/driver.sh inventory`.
+Check the live picture before assuming: `bash .claude/skills/cyclaw-gotchas/driver.sh inventory`
+lists the hosts denied so far, and one `curl -sI` settles a host it does not list.
 
 ## Build (the venv)
 
@@ -48,11 +51,11 @@ session 2026-09-06):
    Bare `python3` is never 3.12 on this image (3.11 on the 2026-09 images,
    3.13 on 2026-10-13's); do not `update-alternatives` it (the
    session-runtime hooks resolve through it).
-2. Tries `torch==2.13.0+cpu` from the CPU index with one retry and a short
+2. Tries `torch==2.14.1+cpu` from the CPU index with one retry and a short
    timeout (`uv pip install` with `UV_HTTP_RETRIES=1 UV_HTTP_TIMEOUT=15` when
-   `uv` is on PATH, as it is here; `pip --retries 1` otherwise). On this
-   proxy that fails in seconds, not minutes.
-3. Falls back to plain `torch==2.13.0` from PyPI **with** its dependency tree.
+   `uv` is on PATH, as it is here; `pip --retries 1` otherwise). Where the
+   proxy denies that host it fails in seconds, not minutes.
+3. Only then falls back to plain `torch==2.14.1` from PyPI **with** its dependency tree.
    `--no-deps` was tried and is a dead end: the Linux wheel dlopens
    `libcudart.so.13` at import and raises before anything else loads. The
    fallback costs ~2 GB and ~7 minutes; disk had 30 GB free.
@@ -79,8 +82,8 @@ bash $D probe      # /health, POST /query, GET /soul without and with the API ke
 bash $D stop       # kills exactly the pid it started
 ```
 
-What `probe` printed in this container, which is the **correct** no-Ollama,
-no-index baseline:
+What `probe` prints with no Ollama and no index, which is the **correct**
+baseline for a fresh container:
 
 ```
 {'status': 'degraded', 'index_ready': False, 'graph_ready': False, 'mode': 'hybrid'}
@@ -89,9 +92,10 @@ no-index baseline:
 200
 ```
 
-`degraded` is normal without Ollama. `503 INDEX_NOT_FOUND` is normal here
-and will stay that way: the index needs the embedding model, and the model
-host is denied. `401` then `200` on `/soul` is the fail-closed key gate
+`degraded` is normal without Ollama. `503 INDEX_NOT_FOUND` is normal until
+the index is built. Where `huggingface.co` is allowed, build it with
+`HF_HUB_DISABLE_XET=1 <venv>/bin/python -m retrieval.indexer`; where it is
+denied, the 503 stays. `401` then `200` on `/soul` is the fail-closed key gate
 working. Do not "fix" any of these.
 
 `serve` reads `CYCLAW_API_KEY` (default `smoke-test-key`) and `GROK_API_KEY`
@@ -111,10 +115,10 @@ the changed code, lint, let GitHub Actions run the suites, and reach for
 no-argument whole-suite form is there for the owner, for CI parity checks
 he asks for, and for `/tests-refactor`; it is not a routine step.
 
-The suite is fully green in this sandbox even though the index cannot be
-built, because `tests/conftest.py` mocks the embedding model. Only
-`tests/ci_rag_smoke.py`, `.claude/skills/CyClaw-Sandbox/smoke.sh`, `/run`,
-and `index-doctor` need the real model; they are unrunnable here and CI's
+The suite is green without an index, because `tests/conftest.py` mocks the
+embedding model. Only `tests/ci_rag_smoke.py`,
+`.claude/skills/CyClaw-Sandbox/smoke.sh`, `/run`, and `index-doctor` need the
+real model. Where `huggingface.co` is denied they are unrunnable and CI's
 `ollama-mock-smoke` job is where they get exercised.
 
 The driver clears `pyproject.toml`'s `addopts` before adding its own flags.
@@ -172,15 +176,22 @@ expire it.
 - **`uv pip install --dry-run --system` fails on this image** with the
   "externally managed" refusal before resolving anything. Not a finding about
   the Dockerfile; run the dry-run inside a venv or report it unverified.
-- **The PyTorch and Hugging Face denials are per-organisation policy**, not a
-  transient outage. `curl -sS "$HTTPS_PROXY/__agentproxy/status"` lists the
-  denied hosts under `recentRelayFailures`. Report them as "unverified in this
+- **A denied host is environment policy**, not a transient outage. `curl -sS "$HTTPS_PROXY/__agentproxy/status"` lists the
+  denied hosts under `recentRelayFailures`. Report what they block as "unverified in this
   sandbox", never as a CyClaw defect.
 - **The denied-host list differs per environment; `inventory` is the
   authority.** On 2026-12-26 `download.pytorch.org` and `huggingface.co` both
-  answered 200 from a cloud session and `api.osv.dev` was the denied host.
+  answered 200 from a cloud session and `api.osv.dev` was the denied host; the
+  same held on 2026-12-31.
   PyPI's per-release JSON (`/pypi/<package>/<version>/json`) carries the same
   OSV advisory records, so an advisory check does not need OSV itself.
+- **Hugging Face answers `429 Too Many Requests` from a shared cloud IP.** On
+  2026-12-31 the first index build paused 85 s on it, then `huggingface_hub`'s
+  own retry finished the download. Wait for the retry; do not kill the build.
+- **`.claude/skills/dotenv-guard/verify.sh` fails one case as root.** Its "unreadable file"
+  scenario relies on `chmod 000`, which root reads anyway, so the cloud
+  container prints `expected exit 3, got 0` and exits 1. The checker itself is
+  fine; CI runs that job as a non-root user.
 - **A real `docker build` works here once you start the daemon.** The image
   has `dockerd` but nothing runs it. On 2026-12-26 this was enough:
   `dockerd --storage-driver=vfs --iptables=false --ip6tables=false --bridge=none --data-root <scratch>/data`,
@@ -289,7 +300,8 @@ expire it.
   exclusion in `.github/dependabot.yml`, so the PR hand-edits hashed locks and
   fails the lock contract. #1889 (2026-12-22) also failed `pip install`:
   `transformers` 5.25.0 requires `huggingface-hub>=2.4.0`, and the pinned
-  `sentence-transformers`, `fastembed` and hub all exclude 2.x. Before calling
+  `sentence-transformers`, `fastembed` and hub all excluded 2.x (the coordinated
+  bump has since landed). Before calling
   a transitive bump "lock-only", resolve it: run the `uv pip compile` call
   from `scripts/refresh-runtime-lock.sh` into a scratch directory seeded with
   the tracked lock (a no-change control reproduced the Linux lock
@@ -324,6 +336,10 @@ expire it.
 - **Docstrings are docs.** When a README derives from a package docstring,
   fix both in the same commit or the drift regrows (seen on the since-removed
   `agentic/harness_optimizer`).
+- **A version you write as `name==1.2.3` in a skill is a live claim.** dep-guard
+  D12 compares it with the manifests and blocks the PR when they differ. Write
+  history as "name 1.2.3". This file cited torch 2.13.0 for a whole release
+  after the bump because the old check read a hand-kept file list.
 - **`doc_sync.py` covers structured facts only** (D1–D13: skills list, entry
   points, config numbers, routes, node count, hook claims, the M5 doctrine
   citations, and README path/link/`python -m`/record-table references).
@@ -336,23 +352,24 @@ expire it.
   and the currency sweep run fine**; the PyPI JSON API is reachable and its
   per-version `vulnerabilities` array carries OSV advisories, so no
   `pip-audit` install is needed.
-- **The install dry-runs cannot pass here** (PyTorch index denied); report
-  them "unverified in this sandbox" and say why. `docker compose config
+- **The install dry-runs need `download.pytorch.org`.** Where it is denied,
+  report them "unverified in this sandbox" and say why. `docker compose config
   --quiet` does work without a daemon.
-- **Every advisory hit on the current pins (4 chromadb, 1 nltk on
-  2026-10-13) is a dated acceptance in `SECURITY.md`** with no upstream fix
-  version. Re-reporting them is noise; a *new* id is the signal.
+- **Compare every advisory hit with the dated acceptances in `SECURITY.md`
+  first.** On 2026-12-31 those covered chromadb, orjson and pillow, each
+  expiring 2027-02-01; the nltk one is retired. Re-reporting an accepted id is
+  noise. A *new* id, or an expired acceptance, is the signal.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `No matching distribution found for torch==2.13.0+cpu` after five proxy retries | CPU index denied by the egress proxy | `driver.sh venv` falls back to PyPI torch automatically |
+| `No matching distribution found for torch==2.14.1+cpu` after five proxy retries | CPU index denied by the egress proxy | `driver.sh venv` falls back to PyPI torch automatically |
 | `OSError: libcudart.so.13: cannot open shared object file` on `import torch` | plain torch installed with `--no-deps` | reinstall without `--no-deps`; the CUDA libs are required at import on Linux |
 | pytest prints dots and `[100%]` but no `N passed` line | `-q` doubled with `addopts` → `-qq` | use `driver.sh test` or `-o addopts=""`; read the exit code |
 | `ModuleNotFoundError: pytest` / `torch` under `python3` | the system `python3` (not 3.12) has nothing installed | use `/root/.venv-cyclaw-312/bin/python -m pytest` |
 | shell exits 144 after `pkill -f "python gate.py"`, or `pgrep -f gate.py` says a stopped server is running | both patterns match the invoking `bash -c` shell | `driver.sh stop` (pidfile); check liveness with `curl` on the port |
-| `POST /query` → `503 INDEX_NOT_FOUND` after a successful serve | no index; model host denied | expected here; test retrieval via the unit suite, not the live route |
+| `POST /query` → `503 INDEX_NOT_FOUND` after a successful serve | no index built yet | build it if `huggingface.co` is allowed; if it is denied, test retrieval via the unit suite, not the live route |
 | `uv pip install --dry-run --system ...` → "externally managed" | system interpreter refuses | run inside a venv, or report unverified |
 | `discover-skills` job: `unclassified skill '<name>'` | new `verify.sh` without a profile arm in `ci.yml` | add the skill to the `stdlib` (or `yaml`/`heavy`) case |
 | `update_trigger` → "requested resource was not found" | the timer was deleted earlier | `send_later` a new one; do not assume one exists |
