@@ -37,9 +37,10 @@ run `pytest tests/` or a `--cov` run as a routine local step.
 Numbers marked `(derive)` come from the running code or tree at verification
 time; never copy them from here. **Code, `config.yaml` and the tests on disk
 always win over this document.** Surfaces below were reconciled against main
-@ `8153e67` (2026-11-14) by running Ladder L with every lane on (`--mock-ollama`,
-a built index, `--browser-python`: 71 PASS, 0 FAIL, 1 SKIP for rclone) and Quick
-Mode; a disagreement on a fresh checkout is this document's next drift-fix.
+@ `d8c4170` (2026-12-31) by running Ladder L with every lane on (`--mock-ollama`,
+a built index, `--browser-python`: 70 PASS, 1 FAIL, 1 SKIP for rclone) and Quick
+Mode. The FAIL is `otel-hardening`'s review window, explained in the Gotchas. Any
+other disagreement on a fresh checkout is this document's next drift-fix.
 
 ## Operator map -- which ladder proves what
 
@@ -128,9 +129,9 @@ can't judge, e.g. a new key's default.
 <venv>/bin/python .claude/skills/CyClaw-Sandbox/local_audit.py --skip-swarm --skip-live  # static + run-code only
 ```
 
-Measured 2026-11-14 (cloud sandbox, warm venv and model cache, index built):
-all lanes plus `--browser-python` in 36 s; the first run, which loaded the
-reranker cold, took 95 s. Derive your own; these are not budgets.
+Measured 2026-12-31 (cloud sandbox, warm venv and model cache, index built):
+all lanes plus `--browser-python` in 33 s. A first run that loads the reranker
+cold took 95 s on 2026-11-14. Derive your own; these are not budgets.
 
 | Stage | What runs |
 |---|---|
@@ -226,7 +227,9 @@ cd <scratch-copy> && CYCLAW_API_KEY=<random> GROK_API_KEY=dummy <venv>/bin/pytho
 
 - **MCP:** `<venv>/bin/python mcp_hybrid_server.py` speaks stdio; point an
   MCP client at it and confirm a single `hybrid_search` tool, `sampling: None`,
-  and that an injection query is refused before retrieval. Manifest drift: in
+  an empty result for `ping`, a search result that carries the same payload in
+  `content` and `structuredContent`, and that an injection query is refused
+  before retrieval (JSON-RPC error `-32602`). Manifest drift: in
   a scratch copy flip a byte of `mcp_manifest.json` and confirm startup audits
   `mcp_manifest_drift` and exits 1 before the index opens.
 - **Scheduler:** `sync/scheduler.py::get_scheduler` picks the configured
@@ -259,7 +262,7 @@ API, B fsconnect, D NeMo soft-import, E Postgres (SKIP without
 `CYCLAW_DB_URL`), F full pytest (SKIP when `SMOKE_SKIP_PYTEST` is set; CI leaves
 it unset), G report. C (sqlconnect) was retired on 2026-10-18; the other
 letters stay put because this file, `/run` and dated audits cite them.
-Measured 2026-11-14: 10 passed, 4 skipped, 23 s. A green Quick Mode is not evidence
+Measured 2026-12-31: 10 passed, 4 skipped, 21 s. A green Quick Mode is not evidence
 Ladder L would pass, nor the reverse.
 
 ## Bundled resources
@@ -351,12 +354,16 @@ The invariants this skill verifies. Row numbers are historical labels
 - **Use the 3.12 venv interpreter.** Bare `python3` is often 3.11/3.13 and,
   in the cloud sandbox, has no deps; `local_audit.py` exits 3 on the wrong
   interpreter instead of reporting a fake red.
-- **Hugging Face Xet in the cloud sandbox.** The proxy allows
-  `huggingface.co` but denies `cas-server.xethub.hf.co`, so the first model
+- **Hugging Face Xet in the cloud sandbox.** Some environments allow
+  `huggingface.co` but deny `cas-server.xethub.hf.co`, and there the first model
   download (the indexer's embedder, or the gate's reranker on the first
   `/query`) **hangs** at `model.safetensors` instead of failing. Export
   `HF_HUB_DISABLE_XET=1` and it downloads over plain HTTPS (measured: the
   index then built in under a minute). Not a CyClaw setting; never add it to `TELEMETRY_KILL`.
+- **`otel-hardening` can FAIL with no code change.** `--strict` fails once an
+  inventory row or a `Verified` stamp is more than 120 days old. It is a prompt
+  to run that skill's live vendor sweep, not a leak. Never move a date without
+  re-reading its source.
 - **The reranker downloads lazily.** `models.reranker` ships on, so the first
   vault-hit `/query` on a fresh cache fetches the cross-encoder (~91 MB). A
   slow first query is that, not a hang in the graph.

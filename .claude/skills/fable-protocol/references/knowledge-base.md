@@ -62,9 +62,9 @@ about, not shipped features to reference as fact.
 is `CLAUDE.md` §4 (codebase traps) and the `cyclaw-gotchas` skill (session
 traps: sandbox setup, PR-driving, review-bot handling, scheduled check-ins);
 read those rather than a copy here. The three that bite first: the fresh
-cloud sandbox has no CyClaw deps in any interpreter and its proxy denies the
-PyTorch CPU index and `huggingface.co` (`driver.sh venv` handles the former;
-the index cannot be built there); `import gate` at a test module's top level
+cloud sandbox has no CyClaw deps in any interpreter, and some environments'
+proxies also deny the PyTorch CPU index (`driver.sh venv` handles that) or
+`huggingface.co` (then the index cannot be built); `import gate` at a test module's top level
 boots the whole app; and `status: degraded`, `TELEMETRY KILL` on startup and
 `503 INDEX_NOT_FOUND` are normal states, not defects.
 

@@ -38,8 +38,9 @@ The retrieval stack (torch CPU + chromadb + sentence-transformers) must be
 installed. In a fresh container it is not — build it with
 `bash .claude/skills/cyclaw-gotchas/driver.sh venv` (the hashed `locks/`
 install from CLAUDE.md §8, torch first). The embedding model must also be
-fetchable or cached: the cloud sandbox's proxy denies `huggingface.co`, so
-the index cannot be built there at all (`cyclaw-gotchas`). `doctor.py` exits 3
+fetchable or cached. Some cloud environments deny `huggingface.co`, and there
+the index cannot be built; `driver.sh inventory` and one request settle it
+(`cyclaw-gotchas`). Where it is allowed, export `HF_HUB_DISABLE_XET=1` first. `doctor.py` exits 3
 with a clear message if deps are missing.
 
 ### Step 1 — Run the doctor
@@ -71,7 +72,8 @@ Exit `0` healthy · `2` a check/probe failed · `3` env/config error.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Count mismatch (stage 3) | Interrupted build; stale chroma dir alongside new bm25.json | `--rebuild` from a clean `index/` (delete `index/chroma_db` + `index/bm25.json`, rebuild) |
+| Count mismatch (stage 3) | `bm25.json` and the vector generation it names disagree | `--rebuild` first: it writes a new generation and swaps the manifest. Only if that fails, stop the gateway and MCP processes and follow "Clear a library" in `retrieval/README.md` |
+| `Another index build is in progress` (stage 2) | The gateway's `POST /index/build`, a sync job or another shell holds the build lock | Wait for it; never delete `index/bm25.json.lock` while a build may be running |
 | Probe below `min_score` (stage 5) | Stale embedding cache, or `min_score` retuned above the 2/60 hybrid ceiling | Clear cache: `python -m retrieval.clear_cache --apply`; confirm `min_score` is still RRF-scale (0.028 ≤ value ≤ ~0.033), not a cosine value |
 | Only one leg contributes (stage 5) | BM25 file missing/empty, or semantic reader failing | Check `index/bm25.json` exists and is non-empty; rebuild; check chroma dir |
 | Wrong source on a probe | Corpus content changed; probe phrasing drifted from headings | Update the corpus, or update `PROBES` in `doctor.py` if the corpus legitimately changed |

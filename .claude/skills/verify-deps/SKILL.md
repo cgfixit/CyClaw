@@ -67,7 +67,8 @@ an incompatible FastAPI pin, so this trio now lives in the `pip:` subsection.
 The exporter floor and Conda PyTorch/setuptools packaging limits remain
 documented in `environment.yml`. Verify the installed environment with
 `python -m pip check` and `python -m guardrails.verify_install` without adding
-an extra. The smoke requires the real engine, shipped rules, exact allow/refuse
+an extra (in Docker, `pip check` runs in the builder stage: the runtime image
+ships no pip). The smoke requires the real engine, shipped rules, exact allow/refuse
 verdicts, with offline loader flags set. Docker also disables networking.
 Fallback success is not NeMo verification.
 
@@ -434,17 +435,16 @@ delegates Step 1 to it rather than duplicating it).
   version string over tracked files (never a bare `grep -rn`, which walks
   ignored `logs/`, `data/`, and venvs and prints whatever line matched,
   so audit or query content could land in a transcript or report) — and
-  that output is **discovery**, not the edit set: `0.24.0` also matches
-  `trl<=0.24.0` in `tools/lora_finetune/requirements.txt` and every
+  that output is **discovery**, not the edit set: a bare version also matches
+  unrelated packages, comments and every
   dated `docs/audits/` snapshot, so filter each hit by package context and
   never rewrite a historical audit; because the string appears in
-  forms a `<package>==` grep misses — `torch-cpu-2.13.0-` cache keys in
+  forms a `<package>==` grep misses — `torch-cpu-<version>-` cache keys in
   `ci.yml`/`pip-audit.yml`/`nemo-guardrails.yml` (the reason `dep-guard`
-  D8 matches both forms), `nemoguardrails.__version__ == "0.25.0"` in
-  `tests/nemo_runtime/`, `"0.25.0"` in `guardrails/verify_install.py` and
-  `otel-hardening`'s `LAST_VERIFIED_VENDOR_PINS`, and `pendulum==3.3.0` /
-  `pgvector==0.5.1`, the `langgraph-cli analytics` row's
-  `langgraph==1.3.5 family`, and the core-libs row's `hatchling==1.33.0`
+  D8 matches both forms), the `nemoguardrails.__version__` assert in
+  `tests/nemo_runtime/`, the engine version in `guardrails/verify_install.py` and
+  `otel-hardening`'s `LAST_VERIFIED_VENDOR_PINS`, and the `pendulum` /
+  `pgvector`, `langgraph` family and `hatchling` versions
   in `check_otel.py`'s *prose* inventory, which `--strict` never reads —
   then `dep-guard` and
   `check_otel.py --strict` as the authoritative re-check, knowing the
@@ -454,14 +454,15 @@ delegates Step 1 to it rather than duplicating it).
   `nemoguardrails`, `onnxruntime`, `langchain`, `langchain-core`,
   `langgraph`, and `langsmith`, the NeMo exact-version checks in
   `guardrails/verify_install.py`, `ci.yml`'s wheel-metadata assert, and
-  the `nemo_runtime` test, the three live `1.30.0` literals in
+  the `nemo_runtime` test, the three live `onnxruntime` literals in
   `otel-hardening/verify.sh` (an exact assertion and two mutation targets
   that make that verifier fail after an `onnxruntime` bump until edited),
-  the `ruff==0.17.8` *comment* in `lint.yml`
+  the `ruff` version *comment* in `lint.yml`
   (E1 compares workflow pins only with each other, so it never flags that
   comment against the manifests), and five
   docs that `doc_sync.py` does **not** check (it has no dependency-version
-  rule), so they are fixed by hand and re-verified by the search. A new
+  rule). `dep-guard` D12 now covers skill and command docs; the rest are fixed
+  by hand and re-verified by the search. A new
   dependency edge is part of the same check, in two steps: read the bumped
   package's `requires_dist` on PyPI, then grep the runtime lock before
   calling anything "new" (`fastapi` 0.143.0 adds an unconditional
@@ -479,8 +480,8 @@ delegates Step 1 to it rather than duplicating it).
   which endpoint it used (the 2026-10-13 sweep did query per-release but
   did not say so, which reads the same as not having done it); a
   major bump needs the dependents' `requires_dist` read on PyPI first
-  (`sentence-transformers==6.1.0` pins `huggingface-hub<2.0.0`, so a 2.x
-  "candidate" cannot resolve standalone; 6.2.0 widened it to `<3.0.0`, so
+  (`sentence-transformers` 6.1.0 pinned `huggingface-hub<2.0.0`, so a 2.x
+  "candidate" could not resolve standalone; 6.2.0 widened it to `<3.0.0`, so
   re-read the dependents' metadata on every sweep rather than carrying a
   blocker forward from the last report); `check_lock_contract.py`
   hashes `constraints.txt` and `pyproject.toml`'s `[project]` dependency
