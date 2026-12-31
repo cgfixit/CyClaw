@@ -61,6 +61,13 @@ keyword signal.
   generation until close or exit. A later build skips busy or missing pins.
   It checks the recorded store, manifest path and collection UUID or table
   marker before deleting retired data. Names alone grant no cleanup rights.
+- ChromaDB drops a collection but leaves its vector folder on disk. The build
+  removes the folder that Chroma's own catalog assigned to the retired
+  collection, and only once the catalog no longer lists it. Folders leaked by
+  earlier versions have no owner on record, so they stay until the store is cleared.
+  On Windows, a rebuild started from the console can also leave the folder: the
+  gateway still has its files open, and the build logs a warning. A rebuild with
+  `cyclaw-index` in its own process does not have that problem.
 - The writer records ownership before embedding and keeps the exclusive build
   lock through the atomic rename. After a stopped process, the next build
   checks the recorded temporary file's name and file identity before removing

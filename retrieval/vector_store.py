@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sqlite3
 import uuid
 import weakref
@@ -303,6 +304,27 @@ class _ChromaWriter:
     def storage_scope(self) -> tuple[str, ...]:
         return str(Path(self._chroma_path).resolve()), self._collection_name
 
+    def _segment_dirs(self, identity: str) -> set[Path] | None:
+        """Folders Chroma's own catalog assigns to one collection's vectors.
+
+        Chroma has no public API for this. None means the catalog could not be
+        read, which must never authorize a deletion: an unreclaimed folder
+        costs disk, a wrong one costs an index.
+        """
+        root = Path(self._chroma_path)
+        catalog = (root / "chroma.sqlite3").absolute().as_uri() + "?mode=ro"
+        try:
+            with closing(sqlite3.connect(catalog, uri=True)) as conn:
+                rows = conn.execute(
+                    "SELECT id FROM segments WHERE collection = ? AND type = ?",
+                    (identity, "urn:chroma:segment/vector/hnsw-local-persisted"),
+                ).fetchall()
+            # uuid.UUID rejects anything that could leave root when joined to it.
+            return {root / str(uuid.UUID(row[0])) for row in rows}
+        except (sqlite3.Error, TypeError, ValueError, AttributeError):
+            logger.warning("Could not read Chroma's segment catalog; retired vector files stay on disk")
+            return None
+
     def discard(self, name: str, identity: str) -> None:
         """Delete one recorded generation in this collection family."""
         import chromadb
@@ -320,7 +342,20 @@ class _ChromaWriter:
             collection.modify(name=retired)
         try:
             if str(self._client.get_collection(retired).id) == identity:
+                # delete_collection drops the catalog rows but leaves the HNSW
+                # folder, so each rebuild leaked one. Read the folder while the
+                # catalog still names it, and remove it only once it does not.
+                folders = self._segment_dirs(identity)
                 self._client.delete_collection(retired)
+                if not folders or self._segment_dirs(identity) != set():
+                    return
+                for folder in folders:
+                    try:
+                        shutil.rmtree(folder)
+                    except FileNotFoundError:
+                        pass  # A small collection is never flushed to a folder.
+                    except OSError:
+                        logger.warning("Could not remove retired vector folder %s", folder.name)
         except chromadb.errors.NotFoundError:
             pass  # Already removed, or the old name now belongs to someone else.
 
