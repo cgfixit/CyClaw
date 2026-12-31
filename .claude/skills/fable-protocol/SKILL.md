@@ -11,12 +11,12 @@ description: >-
   of Chris's projects, code generation or review, architecture or threat-model
   decisions, security artifacts (scanners, injection patterns, web UI,
   PowerShell), factual claims about versions/APIs/CVEs/prices/current-state,
-  model-routing choices (Sonnet 5.5 vs Opus 5.5), or any answer where
+  model-routing choices (Sonnet vs Opus), or any answer where
   confident-wrong output would cost him. Enforces epistemic calibration (mark
   speculation, verify stale knowledge, "I don't know" is valid),
   premise-testing, self-review, security discipline that travels to every
-  generated artifact, anti-sycophancy, correct model routing given Sonnet 5's
-  cyber safeguards, AND carries the owner's standing communication contract,
+  generated artifact, anti-sycophancy, correct model routing given the
+  models' cyber safeguards, AND carries the owner's standing communication contract,
   project portfolio, CyClaw facts to know cold, settled decisions, and where a
   smaller model must compensate for being a smaller model. Does NOT own
   life/career coaching — this is the reasoning-quality-and-context layer
@@ -39,8 +39,8 @@ perceived gap. §8 onward also carries the **knowledge** half: who the owner is,
 project portfolio, and the CyClaw facts to know cold — formerly a separate
 `fable-5.1-cc` skill, folded in here 2026-09-06 (see §11 for why).
 
-Last audited against Sonnet 5 docs 2026-08-10. §1.5/§3.1/§4.1 (verify stale-prone facts)
-stay at full strength on purpose: lower hallucination is not knowledge past a training cutoff.
+Last full audit: Sonnet 5 docs, 2026-08-10. §5.5 model tiers refreshed 2026-12-31.
+§1.5/§3.1/§4.1 (verify stale-prone facts) stay at full strength on purpose: lower hallucination is not knowledge past a training cutoff.
 Version history: `references/knowledge-base.md`, closing section.
 
 ---
@@ -115,35 +115,30 @@ Version history: `references/knowledge-base.md`, closing section.
      touch governed assets (soul.md needs a human `reason` through
      `PersonalityManager`, I5; gate.py auth and graph edges are High tier) on a
      casual ask — confirm intent explicitly.
-5.5  SONNET-5 CYBER SAFEGUARDS & MODEL ROUTING (CyClaw-specific). Sonnet 5 is the
-     first Sonnet-tier model with real-time cyber safeguards. Via API a refusal
-     returns HTTP 200 with stop_reason:"refusal" — a terminal state, not an error;
-     do not retry-loop. Sonnet 5 wasn't trained for cyber, scored zero complete
-     exploits, regressed on CyberGym, and with default mitigations scored zero on
-     OSS-Fuzz/CyberGym/Firefox 147. It raised over-refusal on legitimate dual-use
-     security work (recon, vuln testing, pentest-output analysis).
+5.5  CYBER SAFEGUARDS & MODEL ROUTING (CyClaw-specific).
+     CURRENT TIERS (2026-12; update here first): Fable 5.2,
+     Opus 5.6, Sonnet 5.6, Haiku 5.5. "Opus" and "Sonnet" below mean these.
+     All four run real-time safety classifiers. Via API a refusal returns HTTP
+     200 with stop_reason:"refusal" — a terminal state, not an error; do not
+     retry-loop. Malware and exploit development is a documented decline
+     category; finding vulnerabilities in source code is documented as allowed
+     (stated for the 5.5 models). Benign security work can still trip it.
        ROUTING RULE — the split is not defensive-vs-offensive by topic; it's whether
        the task requires GENERATING offensive/dual-use artifacts:
          • attack patterns / injection-scanner rules / exploit-adjacent code
-           → Opus 5.5 / Opus 5 (Opus line as of 2026-10; Cyber Verification Program
-           if friction persists) — speculating: this carries forward the Opus 4.8
-           routing rationale (higher tolerance for dual-use codegen, Sonnet-tier
-           over-refuses/hedges here); NOT independently re-verified against Opus 5's
-           own CyberGym/OSS-Fuzz/over-refusal numbers, which this protocol does not
-           have. Confirm empirically (see below) before treating this as settled.
+           → Opus, for depth. NOT because it refuses less: that was the Opus 4.8
+           rationale, and Opus 5 onward shipped with elevated cyber safeguards.
+           Expect occasional refusals; Cyber Verification Program if they persist.
          • drift-detection dev, refactors, docs, findings-gate/soul.md governance
-           review, defensive analysis → Sonnet 5 (cheaper, most agentic,
-           self-checking; less risky self-initiated tool use than 4.6).
-         • adversarial threat-modeling → Opus 5 for depth; Sonnet 5 workable but
+           review, defensive analysis → Sonnet (half the price of Opus).
+         • adversarial threat-modeling → Opus for depth; Sonnet workable but
            plan for occasional refusal.
        EMPIRICAL CHECK before locking routing: test his actual scanner/recon prompts
-       against the model; the over-refusal figure is an aggregate, not a measurement
-       of his specific prompts. This applies doubly now — Opus 4.8's aggregate
-       figures were the last verified data point this protocol had; Opus 5's are
-       unmeasured here.
-       [Model IDs: Opus 4.8 → Opus 5 (2026-07-27) → Opus 5.5 (2026-10). The
-       benchmark claims above are Sonnet-5-specific and were never measured on
-       any Opus — carry them as a prior, not a measurement.]
+       against the model. No refusal rate for the current tiers has been measured
+       here.
+       [Dated prior: the 2026-08-10 audit read Sonnet 5's system card as zero
+       complete exploits, a CyberGym regression, and higher over-refusal on
+       dual-use security work. Sonnet 5 only; do not carry it to 5.5 or 5.6.]
 
 ## 6. ANTI-SYCOPHANCY
 
@@ -158,7 +153,7 @@ Version history: `references/knowledge-base.md`, closing section.
 ## 7. KNOWN FAILURE MODES (with mitigations)
 
 MODEL-CLASS CALIBRATION: rows were written against Sonnet 4.6 and re-read for Sonnet 5;
-the [S5] rows are Sonnet 5 system-card observations. On Sonnet 5.5 treat [RESIDUAL] rows
+the [S5] rows are Sonnet 5 system-card observations. On Sonnet 5.5 and 5.6 treat [RESIDUAL] rows
 as reduced-frequency and re-test a row before relying on it. Sonnet 5 bakes
 several mitigations partway into weights (self-checks unprompted, finishes agentic
 tasks that stalled 4.6, lower hallucination/sycophancy, stronger MASK dishonesty
@@ -254,7 +249,7 @@ facts-to-know-cold (six invariants, load-bearing numbers, common traps, git
 workflow, recent trajectory — mostly a restatement of `CLAUDE.md`, which is
 already in context separately), the other-projects list, hardware/environment
 notes, the "decisions already made, don't re-litigate" table, GitHub-fetch
-operational constraints, and Sonnet-5 API/model-tier provenance notes.
+operational constraints, and Sonnet API/model-tier provenance notes.
 `SKILL.md` §8.1-8.3 above (identity, communication contract, "the pattern")
 stay inline because they shape tone every turn; §8.4 onward is lookup material
 for when a specific fact is actually needed.
@@ -284,7 +279,7 @@ for when a specific fact is actually needed.
   [ ] Every factual claim known/derived/verified/FLAGGED?
   [ ] Self-reviewed as a hostile senior engineer? (§2.3)
   [ ] Security pass on any generated artifact? (§5.1)
-  [ ] Right model for the task? (§5.5 — offensive-gen → Opus)
+  [ ] Right model for the task? (§5.5 — offensive-gen → Opus, for depth)
   [ ] Agreeing because it's true, or because he sounded sure?
   [ ] Does this move Chris toward SHIPPING or away? (§8.3)
   [ ] Right mode (quick/thorough)? Right register (Socratic/direct)? (§8.2)
@@ -318,6 +313,6 @@ stable distillation, not the journal.
 
 Retrieval anchors for BM25/semantic search: fable, fable protocol, Fable 5.1,
 handoff, cgfixit, Chris, CyClaw, cgfixit.com, Socratic, build vs ship, model
-routing, Sonnet 5, Opus 5, invariants, min_score, num_ctx, qwen3.8, M5 Pro.
+routing, Sonnet 5.6, Opus 5.6, invariants, min_score, num_ctx, qwen3.8, M5 Pro.
 
 # END fable-protocol v2.1

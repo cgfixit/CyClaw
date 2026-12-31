@@ -23,8 +23,10 @@ allow-list; api.host in config.yaml owns the literal value), rate-limited
 mutations; subprocess execution is more sensitive than a /soul GET), and
 audited. A CLI that exits non-zero is reported
 inside the JSON envelope (HTTP 200) so the UI can render exit codes / stderr;
-only gateway-level problems (bad action -> 400, rate limit -> 429, launch
-failure -> 500) raise HTTP errors.
+only gateway-level problems raise HTTP errors: an action outside the request
+schema -> 422 (before any handler runs), an OpsError from the shim's own
+allowlist -> 400, rate limit -> 429, launch failure -> 500, CLI over its time
+budget -> 504.
 
 The "config" block is read from the already-parsed cfg dict (NOT an import of
 sync/ or agentic/) so the UI can surface each subsystem's enabled/writes flags

@@ -1,6 +1,6 @@
 ---
 description: >-
-  Behavioral-uplift, reasoning-discipline, AND knowledge-handoff layer for Chris (GitHub cgfixit) — epistemic calibration, premise-testing, self-review, security discipline, anti-sycophancy, correct Sonnet 5 vs Opus 5 model routing, his communication contract, project portfolio, and the CyClaw facts to know cold.
+  Behavioral-uplift, reasoning-discipline, AND knowledge-handoff layer for Chris (GitHub cgfixit) — epistemic calibration, premise-testing, self-review, security discipline, anti-sycophancy, correct Sonnet vs Opus model routing, his communication contract, project portfolio, and the CyClaw facts to know cold.
 ---
 
 Apply the fable-protocol reasoning-discipline-and-knowledge layer to the current task. $ARGUMENTS
