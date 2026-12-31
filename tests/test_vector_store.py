@@ -7,6 +7,7 @@ not an assumed shape.
 
 from __future__ import annotations
 
+import gc
 import json
 import shutil
 import sqlite3
@@ -212,6 +213,7 @@ class TestChromaGenerations:
         every rebuild leaked one. A catalog that cannot be read, before or after
         the drop, must not authorize any deletion."""
         import chromadb
+        from chromadb.api.shared_system_client import SharedSystemClient
         from chromadb.config import Settings
 
         from retrieval.vector_store import _ChromaWriter, get_vector_reader
@@ -238,13 +240,19 @@ class TestChromaGenerations:
             return None if len(reads) == failing_read else real(self, identity)
 
         monkeypatch.setattr(_ChromaWriter, "_segment_dirs", _read)
+        # Stand in for a fresh cyclaw-index process: Chroma keeps folders this
+        # process used open, and Windows refuses to delete open files.
+        del client, neighbour
+        SharedSystemClient.clear_system_cache()
+        gc.collect()
         _build(cfg, rows)
 
         left = {p for p in root.iterdir() if p.is_dir()}
         assert (retired_folder <= left) is (failing_read is not None)
         assert foreign <= left
         assert len(_texts(get_vector_reader(cfg, live))) == 5
-        assert neighbour.count() == len(rows)
+        client = chromadb.PersistentClient(path=str(root), settings=Settings(anonymized_telemetry=False))
+        assert client.get_collection("neighbour").count() == len(rows)
 
     def test_interrupted_build_does_not_restore_retired_ownership(self, tmp_path):
         """A killed embedder cannot restore a stale row after removing the reader pin."""
