@@ -56,6 +56,11 @@ on:
 # Deny-all by default; the job grants only what it needs.
 permissions: {}
 
+# Same PyPI read budget as ci.yml.
+env:
+  PIP_DEFAULT_TIMEOUT: "60"
+  PIP_RETRIES: "10"
+
 concurrency:
   group: refresh-locks-${{ github.ref }}
   cancel-in-progress: true

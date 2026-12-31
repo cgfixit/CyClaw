@@ -98,7 +98,7 @@ def test_check_does_not_raise_on_benign_user_message() -> None:
                 pass
             result = rails.check(**check_kw)
         status = str(getattr(result, "status", result)).upper()
-        assert "PASSED" in status or "MODIFIED" in status or "BLOCKED" in status
+        assert "PASSED" in status, status
     finally:
         mock.stop()
 

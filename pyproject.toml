@@ -158,7 +158,7 @@ filterwarnings = [
     'ignore:Using `httpx` with `starlette\.testclient` is deprecated; install `httpx2` instead\.',
 ]
 markers = [
-    "nemo_runtime: real nemoguardrails==0.24 engine tests (set CYCLAW_NEMO_RUNTIME=1)",
+    "nemo_runtime: real nemoguardrails engine tests (set CYCLAW_NEMO_RUNTIME=1)",
 ]
 
 [tool.coverage.run]

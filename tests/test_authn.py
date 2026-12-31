@@ -218,8 +218,7 @@ class TestSessionId:
         assert all(set(i) <= set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") for i in ids)
 
     def test_id_is_long_enough_to_be_unguessable(self):
-        # 32 random bytes -> ~43 base64url chars, the same primitive and size the
-        # harness console already uses for its per-process CSRF token.
+        # 32 random bytes -> ~43 base64url chars.
         assert len(new_session_id()) >= 43
 
 

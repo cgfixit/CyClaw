@@ -589,8 +589,8 @@ python3 .claude/skills/injection-redteam/redteam.py
 CI targets Python 3.12 on four `test` legs (ubuntu-latest, ubuntu-22.04,
 windows, macos), all release gates. In `ci.yml`
 only `verify-skills` carries `continue-on-error`. Coverage sources live in
-`pyproject.toml`'s `[tool.coverage.run]`. `tests/conftest.py` mocks all external deps; `tests/` holds about
-190 auto-collected `test_*.py` files.
+`pyproject.toml`'s `[tool.coverage.run]`. `tests/conftest.py` mocks all external deps; `tests/` holds over
+200 auto-collected `test_*.py` files.
 
 ---
 

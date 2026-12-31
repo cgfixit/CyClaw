@@ -74,7 +74,7 @@ jobs:
       # Docs-only PRs cannot change the image. Do not skip .claude/: Dockerfile
       # COPY . . and .dockerignore does not exclude that tree, so skill scripts
       # land in the image.
-      # Push/schedule still always builds (EVENT_NAME != pull_request).
+      # A push to main still always builds (EVENT_NAME != pull_request).
       - name: Detect image-relevant changes
         id: changes
         env:
@@ -253,7 +253,8 @@ jobs:
           python-version: '3.12'
 
       - name: Run invariant-guard (blocking)
-        # Static AST check over gate.py/gate_ops.py/graph.py/mcp_hybrid_server.py
+        # Static AST check over the core six (gate.py, gate_ops.py, gate_auth.py,
+        # gate_memory.py, graph.py, mcp_hybrid_server.py)
         # -- stdlib-only, no torch/chromadb install needed (PyYAML is optional;
         # the script degrades to a text scan for G3 when it's absent), so this
         # is a fast, non-flaky gate that belongs beside workflow-lint above,
@@ -614,9 +615,8 @@ jobs:
       - name: macOS install-script smoke test (layout + shim + profile integration)
         if: runner.os == 'macOS'
         # Exercises macos/install-cyclaw.sh's and uninstall-cyclaw.sh's own shell
-        # logic -- the one part of the macOS/Linux launcher with no CI coverage
-        # at all (confirmed: no workflow file anywhere references install-cyclaw.sh
-        # or uninstall-cyclaw.sh). Placed here, before "Setup Python 3.12", because
+        # logic on every PR (native-e2e-hosted.yml and macbook-e2e.yml run the full
+        # install, but only on demand). Placed here, before "Setup Python 3.12", because
         # install-cyclaw.sh is self-contained -- it clones its own repo copy and
         # builds its own venv -- so it has zero dependency on anything below and
         # testing it first keeps it isolated from the rest of this job's Python
@@ -887,15 +887,15 @@ jobs:
           pip install --require-hashes -r "$runtime_lock"
           pip install --require-hashes -r "$test_lock"
 
-      - name: Install the numbat-cel extra (Linux leg only)
+      - name: Install the numbat-cel extra (Linux legs only)
         if: runner.os == 'Linux'
         shell: bash
         run: |
           # cel-python is the optional numbat-cel extra, not in requirements.txt,
           # so without it every test that needs the CEL evaluator skips on all
-          # three legs. That includes the /query integration test in
+          # four legs. That includes the /query integration test in
           # tests/test_gate.py, which numbat-rules.yml's CEL lane cannot run
-          # (that lane has no app install). One leg is enough. The hashed lock
+          # (that lane has no app install). The hashed lock
           # was compiled against constraints.txt.
           pip install --require-hashes -r locks/requirements-ci-cel-lock-linux.txt
 
@@ -969,7 +969,7 @@ jobs:
           # cached content is two ~90MB models chosen by two keys
           # (models.embeddings.model, and models.reranker.model, the
           # cross-encoder that shares its cache_dir and that the smoke below
-          # loads through graph.retrieve_node), but hashing all 1100+ lines of config.yaml
+          # loads through graph.retrieve_node), but hashing all of config.yaml
           # made every unrelated config edit -- a banned_patterns tweak, a rate
           # limit, a timeout -- miss the exact key, restore via the prefix below,
           # then save a duplicate 90MB entry at post-job. Three cache steps x
@@ -1396,7 +1396,7 @@ jobs:
   # ==============================================================================
   # Skill verification matrix.
   # Runs skill verification in parallel, except the two redundant checks
-  # identified by the Dependabot preflight below.
+  # identified by the Dependabot preflight above.
   # Advisory (the job below is continue-on-error): environment-heavy e2e
   # smokes must not gate merges. invariant-guard is its own blocking job.
   # ==============================================================================
@@ -1572,7 +1572,7 @@ jobs:
         run: |
           # NOTE: do not stub soul.md here. The committed data/personality/soul.md
           # is the real artifact, and skill verify scripts (e.g.
-          # sandbox-runtime-verification/verify.sh) back it up, stub it for an
+          # CyClaw-Sandbox/verify.sh) back it up, stub it for an
           # early stage, then restore the real file before launching the server.
           # Overwriting it with a 7-char '# Soul' stub here means verify.sh backs
           # up the stub and "restores" 7 chars, so /soul returns near-empty text

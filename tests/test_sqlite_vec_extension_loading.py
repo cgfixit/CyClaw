@@ -24,7 +24,7 @@ import pytest
 
 # sqlite-vec is a hard pin in requirements-test.txt, not an optional extra --
 # importorskip() would silently skip this whole module (and the wheel-coverage
-# proof this spike exists to produce, see the module docstring's item 4) on a
+# proof this spike exists to produce, see the module docstring) on a
 # platform where the wheel installs but fails to import (a native library that
 # doesn't load, e.g.). A plain import instead makes that failure a real
 # collection error, which is what "CI green" must mean for this file to be

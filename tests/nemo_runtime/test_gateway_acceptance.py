@@ -1,4 +1,4 @@
-"""In-process /query HTTP acceptance with NeMo 0.24 and synthetic answer clients."""
+"""In-process /query HTTP acceptance with real NeMo and synthetic answer clients."""
 
 from __future__ import annotations
 

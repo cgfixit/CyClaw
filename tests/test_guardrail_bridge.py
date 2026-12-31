@@ -111,7 +111,7 @@ class TestBuildInputGuardEnabled:
 class TestBuildOutputGuardDisabled:
     """Mirrors TestBuildInputGuardDisabled -- same enabled gate, same
     no-import-when-disabled contract. See
-    docs/NeMo/phase4_implementation_plan.md Decision 2."""
+    docs/NeMo/!phase4_implementation_plan.md Decision 2."""
 
     def test_absent_guardrails_block_returns_none(self):
         assert build_output_guard({}) is None

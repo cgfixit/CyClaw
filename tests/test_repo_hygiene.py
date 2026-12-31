@@ -1,9 +1,8 @@
 """Repo-tree hygiene guards that no other checker owns.
 
-Lives in tests/ rather than a skill or a workflow step on purpose: the three
-`test` legs are release gates, while `lint.yml` is advisory end-to-end
-(continue-on-error on both linters AND the job) and the `verify-skills` matrix
-is continue-on-error too. A guard that must actually block a merge has to run
+Lives in tests/ rather than a skill or a workflow step on purpose: the four
+`test` legs are release gates, while in `lint.yml` only the Ruff F/B/S step
+blocks and the `verify-skills` matrix is continue-on-error. A guard that must actually block a merge has to run
 here.
 """
 
@@ -439,6 +438,10 @@ _PIP_WORKFLOWS = (
     "defender-for-devops.yml",
     "lint.yml",
     "copilot-setup-steps.yml",
+    "codex-skills.yml",
+    "refresh-locks.yml",
+    "native-e2e-hosted.yml",
+    "macbook-e2e.yml",
 )
 _PR_SCANNERS = ("pip-audit.yml", "semgrep.yml", "gitleaks.yml", "trivy.yml")
 

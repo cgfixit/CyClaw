@@ -797,7 +797,7 @@ if _boot_auth_enabled(cfg.get("auth")):
 input_guard = build_input_guard(cfg)
 
 # Phase 4 NeMo Guardrails offline output (grounding) rail
-# (docs/NeMo/phase4_implementation_plan.md). Same enabled gate and the same
+# (docs/NeMo/!phase4_implementation_plan.md). Same enabled gate and the same
 # module-isolation guarantee as build_input_guard above.
 output_guard = build_output_guard(cfg)
 generate_guard = build_generate_guard(cfg)

@@ -44,7 +44,7 @@ jobs:
           # workflow as a runtime-artifact-poisoning risk -- a cache written
           # by an earlier, less-trusted run could be restored into a later
           # trusted publish run. ci.yml's zizmor step hard-fails the build on
-          # any high-severity finding; see
+          # any finding of medium severity or above; see
           # https://docs.zizmor.sh/audits/#cache-poisoning.
 
       - name: Build release distributions

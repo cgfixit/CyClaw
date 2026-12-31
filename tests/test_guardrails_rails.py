@@ -139,16 +139,17 @@ def test_soul_mutation_action_reads_nemo_current_message_context():
     )
 
 
-def test_register_actions_noop_without_nemo():
-    # Without nemoguardrails installed, register_actions is a safe no-op returning 0.
-    from guardrails.rails import NEMO_AVAILABLE
+def test_register_actions_noop_without_nemo(monkeypatch):
+    # Forced missing, so the test checks what its name says wherever it runs.
+    monkeypatch.setattr("guardrails.rails.NEMO_AVAILABLE", False)
+    registered: list[object] = []
 
-    count = register_actions(object())
-    if NEMO_AVAILABLE:
-        # If the dep is present, a bare object() has no register_action -> 0.
-        assert count == 0
-    else:
-        assert count == 0
+    class _Rails:
+        def register_action(self, action, name=None):
+            registered.append(action)
+
+    assert register_actions(_Rails()) == 0
+    assert registered == []
 
 
 def test_jailbreak_flow_uses_nemo_allow_polarity() -> None:
