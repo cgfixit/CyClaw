@@ -281,8 +281,9 @@ expire it.
   **one** live timer that names every open PR and re-scope it with
   `update_trigger` as PRs merge; `update_trigger` on a deleted id returns
   not-found, so re-scope rather than delete-and-recreate.
-- **Trim `list_pull_requests` with `fields`** (`number,title,head`); the full
-  payload is large and mostly body text.
+- **Trim the open-PR list**: `gh api "repos/{owner}/{repo}/pulls?state=open"
+  --jq '.[]|{number,title,head:.head.ref}'`; the full payload is large and
+  mostly body text. `gh pr` is refused in a cloud session, REST works.
 - **Codex P2s are bug reports; verify against the code, then fix.** On #1318
   (in the since-removed agentic `repo_workspace`) the bot was right that the caller (`repo_workspace._clone`) does not retry,
   so "skip the timeout retry for `repo_clone`" had silently discarded the
@@ -317,8 +318,8 @@ expire it.
   a branch this sandbox cannot force-push get resolved (#1194 history).
 - **Two branches editing `ci.yml`, `config.yaml`, `CLAUDE.md`, or the pin
   manifests must be trial-merged before opening the second PR** (CLAUDE.md
-  §4 Git & PR). `git checkout -B _trial origin/main && git merge --no-ff
-  <a> && git merge --no-ff <b>` and grep for `<<<<<<<`.
+  §4 Git & PR). Use `git merge-tree --write-tree <a> <b>` (exit 1 means
+  conflict). It writes no commit and leaves the checkout alone.
 
 ### Docs and doc-sync
 
