@@ -36,7 +36,7 @@ that document is the authority; this file is the in-tree map.
 - With `auth.enabled`, `telegram.query.api_key_env` must name an environment
   variable containing a CyClaw device token authorized for `/query`.
   `CYCLAW_API_KEY` authorizes ops routes and does not replace that token.
-- Exit codes match `sync`/`agentic`: `0` ok · `2` failed · `3` env/config.
+- Exit codes: `0` ok · `2` failed · `3` env/config.
 
 ## Related
 
