@@ -5,6 +5,7 @@ Only exposes hybrid_search tool via JSON-RPC over stdio.
 User gate handled entirely in FastAPI HTTP layer.
 """
 
+import io
 import json
 import sys
 
@@ -253,6 +254,10 @@ def main():
     except Exception as e:
         sys.stderr.write(f"[MCP] Failed to init retriever: {e}\n")
         sys.exit(1)
+    # Windows pipes decode with the ANSI code page; MCP frames are UTF-8 JSON,
+    # and one undecodable byte would end the loop below with no reply.
+    if isinstance(sys.stdin, io.TextIOWrapper):
+        sys.stdin.reconfigure(encoding="utf-8")
     try:
         for line in sys.stdin:
             line = line.strip()
