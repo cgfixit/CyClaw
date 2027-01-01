@@ -348,6 +348,37 @@ class TestChromaGenerations:
         assert _texts(get_vector_reader(cfg, second)) == ["v2"]
 
 
+@pytest.mark.parametrize("rows", [1, 3])
+def test_small_chroma_build_persists_before_publication(test_config, tmp_path, rows):
+    """An in-memory query can pass until another collection evicts this HNSW index."""
+    from retrieval import indexer
+
+    cfg, config_path = test_config
+    corpus = tmp_path / "tiny"
+    corpus.mkdir()
+    for i in range(rows):
+        (corpus / f"{i}.md").write_text(f"document {i}", encoding="utf-8")
+    cfg["corpus"]["path"] = str(corpus)
+    cfg["indexing"]["batch_size"] = 1
+    Path(config_path).write_text(json.dumps(cfg), encoding="utf-8")
+    root = Path(cfg["indexing"]["chroma_path"])
+    publish = indexer._publish_manifest
+
+    def check_snapshot(path, payload, lock):
+        assert len(payload["chunks"]) == rows
+        # Fresh store, one generation. Check presence only; never deserialize it.
+        snapshots = list(root.glob("*/index_metadata.pickle"))
+        assert len(snapshots) == 1 and snapshots[0].stat().st_size > 0
+        return publish(path, payload, lock)
+
+    with (
+        patch("retrieval.indexer.get_embeddings_batch", return_value=[[1.0, 0.0]]),
+        patch("retrieval.indexer._publish_manifest", side_effect=check_snapshot) as checked,
+    ):
+        indexer.build_index(config_path)
+    checked.assert_called_once()
+
+
 def test_builds_sharing_a_chroma_namespace_only_retire_their_own_vectors(test_config, tmp_path):
     """Even an unsuccessful second build must leave both kinds of reader working."""
     from retrieval.hybrid_search import HybridRetriever

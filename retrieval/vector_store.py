@@ -257,7 +257,8 @@ class _ChromaWriter:
     (source, chunk_id). Only the indexer can identify retired generations.
     """
 
-    def __init__(self, cfg: dict):
+    def __init__(self, cfg: dict, *, expected_rows: int | None = None):
+        self._expected_rows = expected_rows
         self._chroma_path = cfg["indexing"]["chroma_path"]
         self._collection_name = cfg["indexing"]["collection_name"]
         self._prefix = _chroma_generation_prefix(self._collection_name)
@@ -289,7 +290,17 @@ class _ChromaWriter:
         # to detect a stale/mismatched index at query time.
         metadata = {"hnsw:space": "cosine", **(fingerprint or {})}
         self.generation = f"{self._prefix}{_GEN_TAG}{_generation_token()}"
-        self._collection = self._client.create_collection(self.generation, metadata=metadata)
+        # Chroma 1.5.9 normally checkpoints after 1,000 additions. A smaller
+        # generation can lose its only HNSW reader on cache eviction. Checkpoint
+        # on its final batch, before the indexer publishes the BM25 manifest.
+        if self._expected_rows is not None and 0 < self._expected_rows < 1000:
+            self._collection = self._client.create_collection(
+                self.generation,
+                metadata=metadata,
+                configuration={"hnsw": {"space": "cosine", "sync_threshold": self._expected_rows}},
+            )
+        else:
+            self._collection = self._client.create_collection(self.generation, metadata=metadata)
         self.identity = str(self._collection.id)
 
     def add(self, ids: list[str], documents: list[str], embeddings: Any, metadatas: list[dict]) -> None:
@@ -632,11 +643,11 @@ def _as_list(emb: Any) -> list[float]:
 
 
 # ===================================================================== factories
-def get_vector_writer(cfg: dict):
+def get_vector_writer(cfg: dict, *, expected_rows: int | None = None):
     """Return a write-side store (``reset`` / ``add`` / ``finalize`` / ``close``)."""
     if vector_backend(cfg) == "pgvector":
         return _PgVectorWriter(cfg)
-    return _ChromaWriter(cfg)
+    return _ChromaWriter(cfg, expected_rows=expected_rows)
 
 
 def get_vector_reader(cfg: dict, name: str | None = None):
