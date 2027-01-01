@@ -787,6 +787,20 @@ def test_main_stdio_loop_contract(monkeypatch, capsys, retriever):
     retriever.close.assert_called_once()
 
 
+def test_main_reads_stdin_as_utf8_whatever_the_locale(monkeypatch, capsys, retriever):
+    """A Windows pipe decodes with the ANSI code page (cp1252). UTF-8 "Á" is
+    C3 81 and 0x81 is undefined there, so without the reconfigure the loop
+    dies on a UnicodeDecodeError instead of answering."""
+    frame = json.dumps({"jsonrpc": "2.0", "id": "Álvaro", "method": "ping"}, ensure_ascii=False)
+    stdin = io.TextIOWrapper(io.BytesIO(frame.encode("utf-8") + b"\n"), encoding="cp1252")
+    monkeypatch.setattr(mcp_hybrid_server, "HybridRetriever", MagicMock(return_value=retriever))
+    monkeypatch.setattr(sys, "stdin", stdin)
+
+    mcp_hybrid_server.main()
+
+    assert json.loads(capsys.readouterr().out) == {"jsonrpc": "2.0", "id": "Álvaro", "result": {}}
+
+
 def test_main_survives_unexpected_handle_message_exception(monkeypatch, capsys, retriever):
     """A bug inside handle_message() for one message must not kill the process
     for every message after it -- only the misbehaving message gets a -32000
