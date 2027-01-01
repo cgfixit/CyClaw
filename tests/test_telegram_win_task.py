@@ -51,7 +51,7 @@ def test_poll_task_wraps_credman_and_has_no_token(tmp_path: Path, capsys) -> Non
     assert "TELEGRAM_BOT_TOKEN" in cmd
     assert "123456:" not in cmd
     xml = (home / ".CyClaw" / "tasks" / "CyClaw-telegram-poll.xml").read_bytes().decode("utf-16")
-    assert "PT10S" in xml
+    assert "<Interval>PT1M</Interval>" in xml
     assert "LogonTrigger" in xml
     assert "schtasks /Create" not in xml
     out = capsys.readouterr().out

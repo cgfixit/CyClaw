@@ -19,8 +19,9 @@ Writes `%USERPROFILE%\.CyClaw\tasks\CyClaw-gate.xml` and its `.cmd`, replacing
 previous output. Review the printed registration command separately. Task settings:
 
 - a logon trigger and an `InteractiveToken` / `LeastPrivilege` principal;
-- crash-only `RestartOnFailure`, at most five restarts, with a 30-second
-  interval by default (`--throttle-sec` must be positive);
+- crash-only `RestartOnFailure`, at most five restarts, with a one-minute
+  interval by default (`--throttle-sec` takes 60 to 2678400, the range Task
+  Scheduler accepts);
 - no execution time limit and `IgnoreNew` for overlapping starts;
 - the generator's Python interpreter and checkout as its working directory.
 

@@ -99,7 +99,7 @@ def test_writes_xml_without_registering_or_embedding_key(tmp_path: Path, capsys)
     text = xml_path.read_bytes().decode("utf-16")
     assert "schtasks /Create" not in text
     assert "LogonTrigger" in text
-    assert "PT30S" in text
+    assert "<Interval>PT1M</Interval>" in text
     cmd = cmd_path.read_text(encoding="utf-8")
     assert "gate.py" in cmd
     assert "CyClaw-CredMan-Env.ps1" in cmd
@@ -135,7 +135,7 @@ def test_write_generated_task_restart_count_is_five(tmp_path: Path) -> None:
         ])
     assert mock_write.called
     assert mock_write.call_args.kwargs["restart_count"] == 5
-    assert mock_write.call_args.kwargs["restart_interval"] == "PT30S"
+    assert mock_write.call_args.kwargs["restart_interval"] == "PT1M"
     assert mock_write.call_args.kwargs["execution_time_limit"] == "PT0S"
 
 
@@ -224,3 +224,28 @@ def test_malformed_yaml_exits_3(tmp_path: Path, capsys) -> None:
         gst.main(["--service", "gate", "--confirm", "--reason", "x", "--config", str(cfg)])
     assert exc_info.value.code == 3
     assert "could not read" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("throttle", "expected"), [
+    ("59", None), ("2678401", None),
+    ("60", "PT1M"), ("90", "PT1M30S"), ("2678400", "PT44640M"),
+])
+def test_throttle_stays_inside_task_scheduler_restart_range(tmp_path: Path, throttle: str, expected: str | None) -> None:
+    # RestartOnFailure/Interval is PT1M..P31D in the Task Scheduler schema;
+    # schtasks /Create /XML refuses anything outside it.
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(yaml.safe_dump({"api": {"port": 8787}}), encoding="utf-8")
+    with (
+        patch("generate_service_task.platform.system", return_value="Windows"),
+        patch(
+            "generate_service_task.win_schtasks.write_generated_task",
+            return_value=(Path("x.xml"), Path("x.cmd")),
+        ) as mock_write,
+    ):
+        rc = gst.main(["--service", "gate", "--confirm", "--reason", "x",
+                       "--config", str(cfg), "--throttle-sec", throttle])
+    if expected is None:
+        assert rc == 2
+        assert not mock_write.called
+    else:
+        assert mock_write.call_args.kwargs["restart_interval"] == expected

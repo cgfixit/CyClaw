@@ -44,7 +44,10 @@ from utils.telemetry_kill import scheduler_env_overlay  # noqa: E402
 _TASK_NAMES = types.MappingProxyType({
     "gate": "CyClaw gate",
 })
-_DEFAULT_THROTTLE_SEC = 30
+# Task Scheduler's RestartOnFailure/Interval schema allows PT1M through P31D.
+_MIN_THROTTLE_SEC = 60
+_MAX_THROTTLE_SEC = 31 * 24 * 60 * 60
+_DEFAULT_THROTTLE_SEC = _MIN_THROTTLE_SEC
 
 _RISK_TEXT = """
 This writes a Task Scheduler XML that, once you separately register it,
@@ -83,7 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--throttle-sec",
         type=int,
         default=_DEFAULT_THROTTLE_SEC,
-        help="Minimum seconds between restart attempts (default: %(default)s).",
+        help="Seconds between restart attempts, 60 to 2678400 (default: %(default)s).",
     )
     parser.add_argument("--reason", default="", help="Required: why this service should be supervised.")
     parser.add_argument(
@@ -111,10 +114,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\nRefusing to write a task without: {', '.join(missing)}", file=sys.stderr)
         return 1
 
-    if args.throttle_sec <= 0:
-        print("error: --throttle-sec must be > 0", file=sys.stderr)
+    if not _MIN_THROTTLE_SEC <= args.throttle_sec <= _MAX_THROTTLE_SEC:
+        print(f"error: --throttle-sec must be {_MIN_THROTTLE_SEC} to {_MAX_THROTTLE_SEC}"
+              " (Task Scheduler refuses a restart interval outside PT1M..P31D)", file=sys.stderr)
         return 2
 
+    minutes, seconds = divmod(args.throttle_sec, 60)
     task_name = _TASK_NAMES[args.service]
     # Canonical telemetry/update-check block first: Task Scheduler starts the
     # job from a near-empty environment, and the generated .cmd's set-lines
@@ -141,7 +146,7 @@ def main(argv: list[str] | None = None) -> int:
         argv=argv_out,
         working_directory=str(_REPO_ROOT),
         triggers=win_schtasks.logon_trigger(),
-        restart_interval=f"PT{args.throttle_sec}S",
+        restart_interval=f"PT{minutes}M{seconds}S" if seconds else f"PT{minutes}M",
         restart_count=5,
         execution_time_limit="PT0S",
         env=env or None,
