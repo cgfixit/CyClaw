@@ -1042,6 +1042,7 @@ async def query_endpoint(request: Request, req: QueryRequest):
     await _enforce_rate_limit(request)
 
     if compiled_graph is None:
+        await _audit_query(request, {"event": "query_rejected", "reason": "index_not_found", "query": req.query})
         raise HTTPException(
             status_code=503,
             detail={"error": "Index not built. Run: python -m retrieval.indexer",
@@ -1049,7 +1050,11 @@ async def query_endpoint(request: Request, req: QueryRequest):
         )
 
     username = _request_username(request)
-    await _forbid_audit_query_async(username)
+    try:
+        await _forbid_audit_query_async(username)
+    except HTTPException:
+        await _audit_query(request, {"event": "query_rejected", "reason": "audit_role", "query": req.query})
+        raise
 
     try:
         check_input(req.query)

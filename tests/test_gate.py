@@ -315,6 +315,34 @@ def test_query_graph_busy_is_audited(client, tmp_path, monkeypatch):
     assert raw_query not in audit_text
 
 
+@pytest.mark.parametrize("client", [("127.0.0.48", 51234)], indirect=True)  # DevSkim: ignore DS162092,DS137138 - test loopback peer
+@pytest.mark.parametrize("reason,status,code", [
+    ("index_not_found", 503, "INDEX_NOT_FOUND"),
+    ("audit_role", 403, "AUTH_ROLE_DENIED"),
+])
+def test_query_refusal_before_graph_is_audited(client, tmp_path, monkeypatch, reason, status, code):
+    """The two refusals ahead of the graph also write one query_rejected line,
+    with the raw query kept out of audit.jsonl."""
+    import gate
+
+    if reason == "index_not_found":
+        monkeypatch.setattr(gate, "compiled_graph", None)
+    else:
+        async def _deny(_username):
+            raise HTTPException(status_code=403, detail={"error": "audit role cannot call /query", "code": code})
+        monkeypatch.setattr(gate, "_forbid_audit_query_async", _deny)
+    test_client, _ = client
+    raw_query = "refusal canary query 9c1e"
+    resp = test_client.post("/query", json={"query": raw_query})
+
+    assert resp.status_code == status
+    assert resp.json()["detail"]["code"] == code
+    audit_text = (tmp_path / "audit.jsonl").read_text(encoding="utf-8")
+    events = [json.loads(line) for line in audit_text.splitlines() if line.strip()]
+    assert [(e.get("event"), e.get("reason")) for e in events] == [("query_rejected", reason)]
+    assert raw_query not in audit_text
+
+
 def _need_celpy() -> None:
     """importorskip("celpy"), except where CI promises the evaluator is installed.
 
