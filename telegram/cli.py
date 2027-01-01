@@ -441,7 +441,7 @@ def cmd_poll_task(args: argparse.Namespace) -> int:
         # (Task Scheduler starts jobs from a near-empty environment).
         env=scheduler_env_overlay(),
         triggers=win_schtasks.logon_trigger(),
-        restart_interval="PT10S",
+        restart_interval="PT1M",  # Task Scheduler's minimum
         restart_count=999,
         execution_time_limit="PT0S",
     )
