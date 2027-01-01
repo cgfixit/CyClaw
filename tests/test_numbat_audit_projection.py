@@ -128,6 +128,32 @@ def test_permission_denied_mapping(proj_cfg) -> None:
     assert "ignore rules" not in json.dumps(rec)
 
 
+@pytest.mark.parametrize("record", [
+    {"event": "query_rejected", "reason": "audit_role", "query": "raw probe text"},
+    {"event": "query_rejected", "reason": "index_not_found", "query": "raw probe text"},
+    {"event": "graph_busy", "query": "raw probe text"},
+    {"event": "index_build_rejected", "reason": "non_loopback", "ip": "10.0.0.9"},
+    {"event": "console_session_rejected", "reason": "bad_credential"},
+    {"event": "auth_credential_rejected"},
+    {"event": "auth_login_failed"},
+    {"event": "auth_busy"},
+    {"event": "memory_propose_rejected"},
+    {"event": "memory_reject_rejected"},
+    {"event": "memory_apply_rejected"},
+    {"event": "memory_apply_injection_blocked"},
+])
+def test_gate_refusals_project_as_denials(proj_cfg, record: dict) -> None:
+    # A Numbat rule watching permission.denied (login or pairing-code guessing)
+    # must see every refusal, not a low-confidence tool.call.
+    cfg, _, out = proj_cfg
+    audit_log(dict(record), cfg=cfg)
+    close_audit_handles()
+    rec = _lines(out)[0]
+    assert (rec["event_type"], rec["actor"], rec["decision"]) == ("permission.denied", "system", "denied")
+    assert record["event"] in rec["tags"]
+    assert "raw probe text" not in json.dumps(rec)
+
+
 def test_soul_and_mcp_mappings(proj_cfg) -> None:
     cfg, _, out = proj_cfg
     for event in ("soul_drift_detected", "soul_evolution_applied",

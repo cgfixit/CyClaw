@@ -1181,6 +1181,20 @@ _AUDIT_EVENT_MAP: dict[str, tuple[str, str, str]] = {
     "user_gate_pause": ("permission.requested", "system", "high"),
     "prompt_injection_blocked": ("permission.denied", "system", "high"),
     "rate_limit_exceeded": ("permission.denied", "system", "high"),
+    # A request refused before any work ran is a denial, whatever the reason
+    # (role, credential, capacity, missing index); failures mid-run are
+    # tool.result below. The reason rides in content_preview.
+    "query_rejected": ("permission.denied", "system", "high"),
+    "graph_busy": ("permission.denied", "system", "high"),
+    "index_build_rejected": ("permission.denied", "system", "high"),
+    "console_session_rejected": ("permission.denied", "system", "high"),
+    "auth_credential_rejected": ("permission.denied", "system", "high"),
+    "auth_login_failed": ("permission.denied", "system", "high"),
+    "auth_busy": ("permission.denied", "system", "high"),
+    "memory_propose_rejected": ("permission.denied", "system", "high"),
+    "memory_reject_rejected": ("permission.denied", "system", "high"),
+    "memory_apply_rejected": ("permission.denied", "system", "high"),
+    "memory_apply_injection_blocked": ("permission.denied", "system", "high"),
     "soul_drift_detected": ("config.agent", "system", "high"),
     "soul_evolution_applied": ("config.agent", "system", "high"),
     "soul_evolution_failed": ("config.agent", "system", "high"),
