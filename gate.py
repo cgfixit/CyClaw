@@ -1227,10 +1227,15 @@ async def query_endpoint(request: Request, req: QueryRequest):
     docs = result.get("answer_sources", [])
     sources = []
     skipped_sources = 0
+    # Anchored like the indexer's stored sources: a relative root resolved against
+    # cwd (POSIX) or never matched (Windows), so citations lost their subfolder.
+    corpus_root = str(cfg.get("corpus", {}).get("path", ""))
+    if corpus_root:
+        corpus_root = str(_BASE_DIR / Path(corpus_root).expanduser())
     for d in docs:
         if isinstance(d, dict):
             sources.append(SourceInfo(
-                source=source_label(str(d.get("source", "")), str(cfg.get("corpus", {}).get("path", ""))),
+                source=source_label(str(d.get("source", "")), corpus_root),
                 score=d.get("score", 0.0),
                 chunk_id=d.get("chunk_id", -1),
                 source_sha256=d.get("source_sha256", ""),

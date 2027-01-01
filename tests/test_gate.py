@@ -2389,6 +2389,26 @@ class TestQueryResponseHandling:
         assert len(skipped) == 1
         assert skipped[0]["skipped_count"] == 2
 
+    def test_source_label_keeps_subfolder_from_any_cwd(self, client, tmp_path, monkeypatch):
+        """The indexer stores absolute sources; a server started outside the repo
+        still cites them relative to the corpus, not by bare filename."""
+        import gate
+
+        test_client, mock_graph = client
+        monkeypatch.setitem(gate.cfg, "corpus", {**gate.cfg.get("corpus", {}), "path": "data/corpus"})
+        monkeypatch.chdir(tmp_path)
+        mock_graph.invoke.return_value = {
+            "query": "q", "answer": "answer", "answer_model": "local",
+            "answer_sources": [{"source": str(gate._BASE_DIR / "data" / "corpus" / "notes" / "x.md"),
+                                "score": 0.9, "chunk_id": 0}],
+            "retrieved_docs": [], "top_score": 0.9, "retrieval_mode": "hybrid",
+            "needs_user_confirm": False, "audit_event": {},
+        }
+
+        resp = test_client.post("/query", json={"query": "q"})
+        assert resp.status_code == 200
+        assert [s["source"] for s in resp.json()["sources"]] == ["notes/x.md"]
+
 
 class TestAuditRoleGuard:
     def test_audit_role_cannot_call_query(self):
