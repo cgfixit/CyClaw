@@ -14,7 +14,7 @@ pytest-cov==7.1.0
 # Imported by scripts/check_lock_contract.py --wheel. Must match the pyproject
 # test extra / constraints.txt pin.
 packaging==26.4
-pygments==2.21.0
+pygments==2.21.1
 
 # tzdata gives zoneinfo a PEP 615 fallback on hosts without a system IANA
 # database (Windows), which the OpenTweet scheduling tests rely on. It lives here
