@@ -374,7 +374,7 @@ def _build_locked(cfg: dict, config_path_str: str, lock: sqlite3.Connection) -> 
     # #1/#6); only where the vectors live changes.
     backend = vector_backend(cfg)
     fingerprint = embeddings.fingerprint()
-    with closing(get_vector_writer(cfg)) as writer:
+    with closing(get_vector_writer(cfg, expected_rows=len(all_chunks))) as writer:
         writer.reset(fingerprint)
         generation = writer.generation
         try:

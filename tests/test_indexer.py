@@ -330,7 +330,8 @@ class TestBuildIndexBm25Atomicity:
         (corpus / "a.md").write_text("synthetic library", encoding="utf-8")
         config_path = self._write_config(tmp_path, corpus)
 
-        def open_writer(_cfg):
+        def open_writer(_cfg, *, expected_rows):
+            assert expected_rows == 1
             with pytest.raises(RuntimeError, match="Another index build"):
                 build_index(config_path)
             return MagicMock()

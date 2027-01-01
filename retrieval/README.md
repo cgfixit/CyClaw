@@ -61,6 +61,11 @@ keyword signal.
   generation until close or exit. A later build skips busy or missing pins.
   It checks the recorded store, manifest path and collection UUID or table
   marker before deleting retired data. Names alone grant no cleanup rights.
+- For a new Chroma index with fewer than 1,000 chunks, the last batch
+  writes the vector index to disk before the BM25 manifest is published.
+  This keeps a small library readable when another collection evicts it
+  from Chroma's cache. Rebuild an affected older index to get this behavior.
+  Larger builds retain Chroma's usual checkpoint interval.
 - ChromaDB drops a collection but leaves its vector folder on disk. The build
   removes the folder that Chroma's own catalog assigned to the retired
   collection, and only once the catalog no longer lists it. Folders leaked by
