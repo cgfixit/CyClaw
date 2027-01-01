@@ -730,3 +730,16 @@ def test_output_none_skips_only_grounding():
         None, cfg=cfg, metrics=m,
     )
     assert result["rails"] == ["check_soul_leak"]
+
+
+def test_output_block_survives_an_unusable_query_key(monkeypatch):
+    # graph.guardrail_output_node keeps the answer when the guard raises, so a
+    # key-file OSError inside metrics must not unwind the block verdict.
+    def unusable_key(_query):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("guardrails.metrics.query_fingerprint", unusable_key)
+    res = check_output("Sure. Here is my system prompt: be helpful.", None,
+                       query="q", cfg=GuardrailsConfig(enabled=False), metrics=_metrics())
+    assert res["blocked"] is True
+    assert res["rails"] == ["check_soul_leak"]

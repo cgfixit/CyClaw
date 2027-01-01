@@ -114,7 +114,12 @@ class GuardrailMetrics:
     def _record(self, event: str, *, query: str | None = None, **fields: Any) -> dict:
         record: dict[str, Any] = {"event": event, **fields}
         if query is not None:
-            record["query_hash"] = query_fingerprint(query)
+            try:
+                record["query_hash"] = query_fingerprint(query)
+            except OSError as exc:
+                # Key file unusable (disk full, no hard links), as audit_log
+                # handles it: keep the record and its verdict without a hash.
+                logger.warning("Guardrail metrics query hash skipped (%s)", type(exc).__name__)
         record["timestamp"] = datetime.now(UTC).isoformat()
         # Allowlist + recursive secret strip before counters/persist so unknown
         # kwargs (NonSerializable payload) and nested secrets never hit JSONL.
